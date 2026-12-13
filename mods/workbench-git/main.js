@@ -91,7 +91,7 @@ function diffRows(lines) {
 
 export default class Changes extends View {
   init(_props, cx) {
-    this.ahead = null; this.behind = null; this.pushing = false;
+    this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false;
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
     this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
@@ -149,7 +149,7 @@ export default class Changes extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.ahead = null; this.behind = null;
+      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.loading = false;
     }
@@ -222,8 +222,10 @@ export default class Changes extends View {
         // No upstream (or no commits yet) makes this fail: ahead stays null then.
         const sync = await git(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]);
         const [ahead, behind] = sync.code === 0 ? sync.stdout.trim().split(/\s+/).map(Number) : [null, null];
+        // Without an upstream there is no count, but a repo with commits can still push.
+        const commits = sync.code === 0 || (await git(["rev-parse", "--verify", "HEAD"])).code === 0;
         if (!this.current(context)) return;
-        this.ahead = ahead; this.behind = behind;
+        this.ahead = ahead; this.behind = behind; this.hasCommits = commits;
         this.root = root; this.on = on; this.hasHead = hasHead; this.files = files; this.limited = entries.length > 1000; this.error = null;
         if (this.open && !files.some((f) => f.path === this.open)) { this.open = null; this.setLines([]); }
         // The first file's diff shows until you pick another.
@@ -296,8 +298,12 @@ export default class Changes extends View {
     cx.notify();
   }
 
+  pushable() {
+    return Boolean(this.root && !this.pushing && !this.busy && !this.loading && this.hasCommits && this.ahead !== 0);
+  }
+
   push(cx) {
-    if (!this.root || this.pushing || this.busy || this.loading || this.context?.key !== key()) return;
+    if (!this.pushable() || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context;
     this.pushing = true; this.note = null;
     cx.spawn(async (cx) => {
@@ -358,7 +364,7 @@ export default class Changes extends View {
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const tree = this.treeRows();
-    const canPush = Boolean(this.root && !this.pushing && !this.busy && !this.loading && this.ahead !== 0);
+    const canPush = this.pushable();
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const bare = props()?.bare === true;
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
@@ -432,7 +438,7 @@ export default class Changes extends View {
         .child(div().id("push").h(32).px(12).gap(6).flex_1().flex().items_center().justify_center().rounded(8).text_size(12)
           .bg(canPush ? t.solid : t.raised).text_color(canPush ? t.solid_foreground : t.dim)
           .when(canPush, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88)))
-          .tooltip(this.ahead === 0 ? "Nothing to push" : "git push").on_click((_e, cx) => this.push(cx))
+          .tooltip(!this.hasCommits ? "No commits yet" : this.ahead === 0 ? "Nothing to push" : "git push").on_click((_e, cx) => this.push(cx))
           .child(svg("mods/workbench-git/push.svg").size(14).flex_none()).child(this.pushing ? "Pushing…" : this.ahead > 0 ? `Push ${this.ahead}` : "Push"))));
   }
 }
