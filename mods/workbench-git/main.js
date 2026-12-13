@@ -299,7 +299,8 @@ export default class Changes extends View {
       try {
         // Only the checked files: `commit --only` leaves anything else that is staged out of it.
         const steps = partial
-          ? [["add", "-A", "--", ...paths], ["commit", "-m", message, "--only", "--", ...paths]]
+          // Literal pathspecs: a file named a[1].txt or *.js must not match other files.
+          ? [["--literal-pathspecs", "add", "-A", "--", ...paths], ["--literal-pathspecs", "commit", "-m", message, "--only", "--", ...paths]]
           : [["add", "-A"], ["commit", "-m", message]];
         for (const args of steps) await this.git(root, on, args);
         committed = true;

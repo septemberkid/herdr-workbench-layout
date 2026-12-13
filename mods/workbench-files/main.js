@@ -154,7 +154,9 @@ export default class Files extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+        // Unsaved edits ride along, so clicking a pane in another folder does not throw them away.
+        const draft = this.dirty && this.code ? { text: this.code.value(), disk: this.disk } : null;
+        this.saved.set(this.context.key, { folders: this.folders, file: this.file, draft });
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
@@ -163,7 +165,7 @@ export default class Files extends View {
       this.loading = false;
       this.index = null; this.indexError = null; this.indexLimited = false; this.results = null;
       if (this.query) { this.query = ""; this.search.set_value(""); }
-      if (saved?.file) this.show(saved.file, cx);
+      if (saved?.file) this.show(saved.file, cx, saved.draft);
     }
     const context = this.context;
     const now = Date.now();
@@ -248,7 +250,7 @@ export default class Files extends View {
     cx.notify();
   }
 
-  show(path, cx) {
+  show(path, cx, draft = null) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     this.disk = null; this.dirty = false; this.editable = false; this.saveError = null; this.confirmBack = false;
     if (!path || !cx) return;
@@ -266,6 +268,11 @@ export default class Files extends View {
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: !this.editable,
           value: text.length > EDIT_MAX ? text.slice(0, EDIT_MAX) + "\n… (file truncated)" : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        // Put the draft back only if the file is as we left it, or saving would overwrite someone else's change.
+        if (draft && this.editable) {
+          if (draft.disk === text) { this.code.set_value(draft.text); this.dirty = true; }
+          else this.saveError = "Your unsaved edits were dropped because the file changed on disk";
+        }
         this.code.on("change", (_e, cx) => {
           const dirty = this.editable && this.code.value() !== this.disk;
           if (dirty !== this.dirty) { this.dirty = dirty; this.confirmBack = false; cx.notify(); }

@@ -40,13 +40,12 @@ export async function openMenu({ path, dir }) {
     props: { menu: "entry", path, dir, apps, withDialog } });
 }
 
-function commands(platform, { path, dir, app }) {
+function commands(platform, { path, app }) {
   if (platform === "linux") return [app ? ["gtk-launch", app, path] : ["xdg-open", path]];
   if (platform === "macos") return [["open", path]];
-  // explorer exits 1 even when it worked, so the code is not checked for it.
-  if (dir) return [["explorer", path]];
   if (app === "dialog") return [["rundll32", "shell32.dll,OpenAs_RunDLL", path]];
-  return [["cmd", "/c", "start", "", path]];
+  // Not `cmd /c start`: cmd.exe would read characters like & in a file name as commands.
+  return [["explorer", path]];
 }
 
 // Resolves once the opener has started the app (or failed). Some openers stay alive while the app runs.
@@ -54,7 +53,7 @@ export async function launch(cx, { path, dir, app }) {
   const platform = window()?.platform, [argv] = commands(platform, { path, dir, app });
   const result = await Promise.race([exec(argv[0], argv.slice(1)), cx.sleep(1500).then(() => null)]);
   // explorer exits 1 even when it worked.
-  const lenient = platform === "windows" && dir;
+  const lenient = argv[0] === "explorer";
   if (result && result.code !== 0 && !lenient) throw new Error(result.stderr.trim() || `${argv[0]} exited with ${result.code}`);
 }
 

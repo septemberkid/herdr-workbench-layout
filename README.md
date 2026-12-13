@@ -76,7 +76,7 @@ A file browser for the focused pane's folder, on the right of the panes. It is h
   - macOS: `open`. No app list, since macOS has no command for it.
   - Windows: `explorer`, `start`, and the system's Open with dialog. Not available when Herdr uses WSL.
   - Only Linux was tested.
-- **Editing:** Save with `ctrl-s` (or `cmd-s`) or the Save chip. Saving is refused when the file changed on disk since it was opened, and a Reload button shows up. Files from remote machines and files over 400 KB are read-only, and so is anything that `writeTextFile` cannot write. Leaving a file with unsaved edits asks you to press the back arrow twice.
+- **Editing:** Save with `ctrl-s` (or `cmd-s`) or the Save chip. Saving is refused when the file changed on disk since it was opened, and a Reload button shows up. Files from remote machines and files over 400 KB are read-only, and so is anything that `writeTextFile` cannot write. Leaving a file with unsaved edits asks you to press the back arrow twice. If focus moves to a pane in another folder, the edits are kept and come back when you return, unless the file changed on disk in the meantime.
 
 ## Git panel
 
