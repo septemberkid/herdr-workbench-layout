@@ -93,7 +93,7 @@ export default class Changes extends View {
   init(_props, cx) {
     this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false; this.pulling = false; this.pullingKind = null;
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
-    this.unchecked = new Set(); this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
+    this.picked = new Map(); this.untracked = new Set(); this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
     this.input.set_auto_grow(2, 8);
     this.input.on("change", (_e, cx) => {
@@ -149,7 +149,7 @@ export default class Changes extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.unchecked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
+      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.loading = false;
     }
@@ -226,7 +226,7 @@ export default class Changes extends View {
         const commits = sync.code === 0 || (await git(["rev-parse", "--verify", "HEAD"])).code === 0;
         if (!this.current(context)) return;
         this.ahead = ahead; this.behind = behind; this.hasCommits = commits;
-        this.root = root; this.on = on; this.hasHead = hasHead; this.files = files; this.limited = entries.length > 1000; this.error = null;
+        this.root = root; this.on = on; this.hasHead = hasHead; this.files = files; this.untracked = new Set(files.filter((f) => f.fresh).map((f) => f.path)); this.limited = entries.length > 1000; this.error = null;
         if (this.open && !files.some((f) => f.path === this.open)) { this.open = null; this.setLines([]); }
         // The first file's diff shows until you pick another.
         if (!this.open && !this.closed && files.length) this.open = files[0].path;
@@ -332,17 +332,19 @@ export default class Changes extends View {
 
   pushable() { return this.idle() && this.ahead !== 0; }
 
-  // Files are in the next commit unless unchecked, so a new file is included by default.
-  selectedPaths() { return this.files.filter((f) => !this.unchecked.has(f.path)).map((f) => f.path); }
+  // Tracked changes start checked and untracked files start unchecked, until the person clicks them.
+  isChecked(path) { return this.picked.has(path) ? this.picked.get(path) : !this.untracked.has(path); }
+
+  selectedPaths() { return this.files.filter((f) => this.isChecked(f.path)).map((f) => f.path); }
 
   toggleChecked(paths, cx) {
-    const allOn = paths.every((p) => !this.unchecked.has(p));
-    for (const p of paths) { if (allOn) this.unchecked.add(p); else this.unchecked.delete(p); }
+    const allOn = paths.every((p) => this.isChecked(p));
+    for (const p of paths) this.picked.set(p, !allOn);
     cx.notify();
   }
 
   checkbox(id, paths, t) {
-    const on = paths.filter((p) => !this.unchecked.has(p)).length;
+    const on = paths.filter((p) => this.isChecked(p)).length;
     const state = on === 0 ? "off" : on === paths.length ? "on" : "mixed";
     return div().id(id).size(14).flex_none().flex().items_center().justify_center().rounded(4).border_1()
       .border_color(state === "off" ? t.dim : t.accent).bg(state === "off" ? t.background : t.accent).text_color(t.solid_foreground).cursor_pointer()
