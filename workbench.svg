@@ -51,8 +51,9 @@
   <rect x="242" y="27" width="72" height="140" rx="6" fill="#17191c" stroke="#24272b" stroke-width="1"/>
   <rect x="242" y="27" width="72" height="14" rx="6" fill="#1c1f23"/>
   <rect x="248" y="31" width="6" height="6" rx="1.5" fill="#3b82f6"/><rect x="249.7" y="33.7" width="2.6" height=".8" fill="#fff"/>
-  <rect x="257" y="32" width="16" height="3" rx="1.5" fill="#e8e9eb"/>
-  <rect x="276" y="32" width="4" height="3" rx="1.5" fill="#2f8f55"/><rect x="282" y="32" width="4" height="3" rx="1.5" fill="#c8453a"/>
+  <!-- Changes and History tabs: the active one has a pill -->
+  <rect x="255" y="29.5" width="15" height="9" rx="2.5" fill="#ffffff14"/><rect x="257.5" y="32" width="10" height="3" rx="1.5" fill="#e8e9eb"/>
+  <rect x="273" y="32" width="10" height="3" rx="1.5" fill="#6b6f75"/>
   <!-- fetch/pull and push icon buttons: the first shows fetch (not behind), push is active -->
   <path d="M287.6 33.4a2.6 2.6 0 0 1 4.5-1.1l.5.6m0-1.9v1.9h-1.9M292.4 34.6a2.6 2.6 0 0 1-4.5 1.1l-.5-.6m0 1.9v-1.9h1.9" fill="none" stroke="#a9adb3" stroke-width=".8" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M302 37v-6m-2 2 2-2 2 2" fill="none" stroke="#e8e9eb" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round"/>
