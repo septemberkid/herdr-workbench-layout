@@ -48,6 +48,16 @@ herdr-app do layout.switch '{"name":"workbench"}'
 
 `ctrl-shift-l` cycles through layouts too. Switch back with `{"name":"main"}`.
 
+### Install with an agent
+
+Herdr writes an `AGENTS.md` into its home folder that tells an agent how the app is built. Give your agent this one line and it can install the layout from GitHub:
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/septemberkid/herdr-workbench-layout
+```
+
+The layout is in the repo root: `workbench.json`, `workbench.svg`, and the `mods/` folder. The agent has to copy the mods too, and it must run commands on the machine where Herdr runs. Review what it copies before you accept it.
+
 ## Options
 
 Settings > Look, in the Workbench card:
