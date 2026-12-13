@@ -1,0 +1,99 @@
+# Workbench layout for Herdr
+
+A three-part window for [Herdr](https://herdr.dev): a sidebar with spaces and agents, tabs and panes in the middle, and a footer with the focused pane's folder and git state.
+
+Built against `herdr-app` 0.1.21 on Linux. The preview image is dark only.
+
+## What is in it
+
+- **Sidebar:** search, spaces, agents, an optional Claude plan usage panel, and the footer with machines and settings.
+- **Spaces in folders:** make your own folders and move spaces into them. Folders fold, rename and delete.
+- **Agents:** grouped by space with a status label (Running, Idle, Done, Needs you) next to the status icon.
+- **Center:** tab bar, panes, and a fixed 28px footer.
+- **Footer:** folder (click to copy), pane count, machine, branch (click to copy), and git state: `✓` clean, `●N` changed files, `↑N` to push, `↓N` to pull.
+
+## Files
+
+```
+workbench.json              the layout
+workbench.svg               the preview shown in Settings
+mods/workbench-side/        sidebar parts, with folders
+mods/workbench-tabs/        tab bar without the Files and Changes buttons
+mods/workbench-usage/       Claude plan usage panel
+mods/workbench-footer/      footer
+mods/workbench-files/       file browser panel
+mods/workbench-git/         git changes panel
+```
+
+The five `workbench-side`, `workbench-tabs`, `workbench-usage`, `workbench-files` and `workbench-git` mods are clones of Herdr's `sheet-side`, `sheet-tabs`, `claude-plan-usage`, `files` and `changes`. Herdr does not update clones, so they stay as they are here.
+
+## License
+
+MIT, see [LICENSE](LICENSE). It covers `workbench.json`, `workbench.svg`, `mods/workbench-footer` and my changes to the clones. The clones themselves come from Herdr's mods and keep whatever license those carry, which I have not checked.
+
+## Install
+
+Copy the files into the Herdr home folder (`~/.config/herdr-app`, or `$HERDR_APP_HOME`):
+
+```sh
+cp workbench.json workbench.svg ~/.config/herdr-app/layouts/
+cp -r mods/* ~/.config/herdr-app/mods/
+```
+
+Then switch to it:
+
+```sh
+herdr-app do layout.switch '{"name":"workbench"}'
+```
+
+`ctrl-shift-l` cycles through layouts too. Switch back with `{"name":"main"}`.
+
+## Options
+
+Settings > Look, in the Workbench card:
+
+- **Space marks:** `Initial` (a colored square with the first letter) or `Color dot`. Default is `Initial`.
+- **Claude plan usage:** shows or hides the usage panel. Default is on.
+
+## Files panel
+
+A file browser for the focused pane's folder, on the right of the panes. It is hidden at start. Two buttons at the right end of the tab bar, next to the window buttons, show the Files or the Git view in it. Clicking the active button hides the panel. There is no setting for it.
+
+- **Search:** matches file names across the whole folder (all words must match, case-insensitive). Clicking a result opens the preview. Search needs `sh` and uses `git ls-files` when it can, so it does not work on Windows without WSL.
+- **Right-click menu:** a folder gets Open folder (for the root folder, click the folder icon in the header, or right-click the header or the empty space below the tree), a file gets Open plus the apps registered for its type. Remote spaces get no menu, because the app would open on this computer. How it works per system:
+  - Linux: `xdg-open`, and `gio` and `gtk-launch` for the app list.
+  - macOS: `open`. No app list, since macOS has no command for it.
+  - Windows: `explorer`, `start`, and the system's Open with dialog. Not available when Herdr uses WSL.
+  - Only Linux was tested.
+- **Editing:** Save with `ctrl-s` (or `cmd-s`) or the Save chip. Saving is refused when the file changed on disk since it was opened, and a Reload button shows up. Files from remote machines and files over 400 KB are read-only, and so is anything that `writeTextFile` cannot write. Leaving a file with unsaved edits asks you to press the back arrow twice.
+
+## Git panel
+
+The second view of the same side panel, for the focused pane's repo: changed files as a folder tree (folders fold, and a chain of single folders shows as `a/b`) with status and `+`/`-` counts, the diff of the selected file (drag the line between the list and the diff to resize, double-click it to reset), and a commit box. Commit runs `git add -A` and then `git commit`, so it commits everything. Git history is not in yet.
+
+## Claude plan usage panel
+
+The panel reads `~/.claude/state/herdr-usage.json`. Claude Code has to write that file, through a status line command:
+
+1. Copy `mods/workbench-usage/herdr-usage-statusline.py` to `~/.claude/hooks/herdr-usage-statusline.py`.
+2. Set it as the `statusLine` command in your Claude Code settings.
+
+The mod also needs `python3`. Until Claude has answered once, the panel says "Waiting for a Claude response…".
+
+The panel block is hidden by default in the layout file and the option turns it on. If `mods/workbench-usage` is missing, the Herdr docs say a hidden block with an absent mod is optional, so the layout should still load without it. This was not tested.
+
+## Using folders
+
+- **New folder:** the folder icon next to the plus in the Spaces heading.
+- **Move a space:** right-click the space and choose Move to folder, or drag it onto a folder header. Dropping it on another space also joins that space's folder.
+- **Rename or delete:** right-click the folder header. Deleting a folder keeps its spaces.
+- **Fold:** click the header.
+
+Folders are stored in Herdr's shared state under `workbench.folders`. Entries for spaces that were closed are not cleaned up.
+
+## Known limits
+
+- Reordering spaces by drag inside a folder is not tested thoroughly.
+- The git status in the footer polls every 4 seconds and runs `git status` in the focused pane's folder, on the pane's machine for remote spaces. Very large repos can make it slow.
+- Folders do not show in the narrow rail mode. Spaces are only ordered by folder there.
+- Only tested on Linux with the dark theme.

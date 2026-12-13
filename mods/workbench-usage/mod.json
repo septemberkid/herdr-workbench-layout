@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Claude plan usage",
+  "cloned_from": {
+    "name": "claude-plan-usage",
+    "version": "0.1.21"
+  }
+}

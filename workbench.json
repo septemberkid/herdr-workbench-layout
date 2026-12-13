@@ -1,0 +1,235 @@
+{
+  "id": "root",
+  "type": "row",
+  "title": "Workbench",
+  "preview": "layouts/workbench.svg",
+  "options": {
+    "claude_usage": {
+      "kind": "switch",
+      "label": "Claude plan usage",
+      "description": "Needs the workbench-usage mod. Stays hidden until it is installed.",
+      "default": true,
+      "set": {
+        "on": {
+          "claude-plan-usage": {
+            "hidden": false
+          }
+        }
+      }
+    },
+    "space_marks": {
+      "kind": "choice",
+      "label": "Space marks",
+      "description": "How each space is marked in the sidebar.",
+      "default": "letter",
+      "choices": [
+        {
+          "value": "letter",
+          "label": "Initial"
+        },
+        {
+          "value": "dot",
+          "label": "Color dot"
+        }
+      ]
+    }
+  },
+  "background": "background",
+  "padding": [
+    6,
+    6
+  ],
+  "gap": 8,
+  "divider": {
+    "width": 1,
+    "color": "border",
+    "hover": "accent"
+  },
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "column",
+      "size": {
+        "px": 240
+      },
+      "min": 40,
+      "max": 400,
+      "children": [
+        {
+          "id": "sidebar-top",
+          "type": "block",
+          "size": {
+            "px": 46
+          },
+          "window_drag": true,
+          "content": {
+            "mod": "workbench-side",
+            "props": {
+              "part": "top"
+            }
+          }
+        },
+        {
+          "id": "sidebar-spaces",
+          "type": "block",
+          "size": {
+            "weight": 1
+          },
+          "content": {
+            "mod": "workbench-side",
+            "props": {
+              "part": "spaces"
+            }
+          }
+        },
+        {
+          "id": "sidebar-agents",
+          "type": "block",
+          "size": {
+            "weight": 1
+          },
+          "content": {
+            "mod": "workbench-side",
+            "props": {
+              "part": "agents"
+            }
+          }
+        },
+        {
+          "id": "claude-plan-usage",
+          "type": "block",
+          "size": {
+            "px": 82
+          },
+          "min": 42,
+          "hidden": true,
+          "content": {
+            "mod": "workbench-usage"
+          }
+        },
+        {
+          "id": "sidebar-foot",
+          "type": "block",
+          "size": {
+            "px": 40
+          },
+          "content": {
+            "mod": "workbench-side",
+            "props": {
+              "part": "foot"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "center",
+      "type": "column",
+      "gap": 8,
+      "divider": null,
+      "children": [
+        {
+          "id": "tabs",
+          "type": "block",
+          "size": {
+            "px": 38
+          },
+          "min": 38,
+          "max": 38,
+          "content": {
+            "mod": "workbench-tabs"
+          }
+        },
+        {
+          "id": "main-row",
+          "type": "row",
+          "gap": 8,
+          "divider": {
+            "width": 1,
+            "color": "border",
+            "hover": "accent"
+          },
+          "children": [
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "header": {
+                    "content": {
+                      "mod": "sheet-pane"
+                    },
+                    "height": 38
+                  },
+                  "background": "surface",
+                  "border": {
+                    "width": 1,
+                    "color": "border"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "accent"
+                  },
+                  "radius": 12,
+                  "gap": 8
+                }
+              }
+            },
+            {
+              "id": "files-panel",
+              "type": "column",
+              "hidden": true,
+              "size": {
+                "px": 320
+              },
+              "min": 220,
+              "max": 700,
+              "children": [
+                {
+                  "id": "files-panel-body",
+                  "type": "stack",
+                  "active": "files",
+                  "children": [
+                    {
+                      "id": "files",
+                      "type": "block",
+                      "content": {
+                        "mod": "workbench-files",
+                        "props": {
+                          "bare": true
+                        }
+                      }
+                    },
+                    {
+                      "id": "git",
+                      "type": "block",
+                      "content": {
+                        "mod": "workbench-git",
+                        "props": {
+                          "bare": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "footer",
+          "type": "block",
+          "size": {
+            "px": 28
+          },
+          "min": 28,
+          "max": 28,
+          "content": {
+            "mod": "workbench-footer"
+          }
+        }
+      ]
+    }
+  ]
+}
