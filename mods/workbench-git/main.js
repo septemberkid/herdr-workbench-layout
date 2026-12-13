@@ -75,6 +75,15 @@ const rowHeight = size => Math.ceil(size * 1.8), charWidth = size => size * 0.64
 // Text draws a tab as nothing: pad each to the next 4-column stop.
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
+const PAGE = 100;
+const clip = (line) => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line;
+// Compact age: 5m, 3h, 2d, 4w, 6mo, 1y.
+function ago(sec) {
+  const s = Date.now() / 1000 - sec;
+  for (const [n, u] of [[31536000, "y"], [2592000, "mo"], [604800, "w"], [86400, "d"], [3600, "h"], [60, "m"]]) if (s >= n) return `${Math.floor(s / n)}${u}`;
+  return "now";
+}
+
 // Numbers each diff line once, so a frame only draws the rows on screen.
 function diffRows(lines) {
   let old = 0, next = 0;
@@ -92,6 +101,7 @@ function diffRows(lines) {
 export default class Changes extends View {
   init(_props, cx) {
     this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false; this.pulling = false; this.pullingKind = null;
+    this.tab = "changes"; this.h = { rows: [], longest: 0, gutterChars: 4 }; this.resetHistory();
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
     this.picked = new Map(); this.untracked = new Set(); this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
@@ -152,7 +162,7 @@ export default class Changes extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0, changed: new Set(), changedAll: false, counts: new Map() }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
+      this.context = { key: next, on, dirtyAt: 0, changed: new Set(), changedAll: false, counts: new Map() }; this.root = null; this.tab = "changes"; this.resetHistory(); this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.loading = false;
     }
@@ -272,10 +282,80 @@ export default class Changes extends View {
     if (this.current(context) && this.open === path) this.setLines(lines.slice(0, 1500).map(line => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line));
   }
 
-  setLines(lines) {
-    this.rows = diffRows(lines);
-    this.longest = Math.max(0, ...this.rows.map(row => displayColumns(row.text)));
-    this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map(row => row.number ?? 0))).length);
+  // `into` is the Changes diff by default; History keeps its own so a refresh never overwrites it.
+  setLines(lines, into = this) {
+    into.rows = diffRows(lines);
+    into.longest = Math.max(0, ...into.rows.map(row => displayColumns(row.text)));
+    into.gutterChars = Math.max(4, String(Math.max(0, ...into.rows.map(row => row.number ?? 0))).length);
+  }
+
+  resetHistory() {
+    this.commits = []; this.moreCommits = false; this.hloading = false; this.herror = null;
+    this.commitOpen = null; this.commitFiles = []; this.commitFile = null; this.hfolded = new Set();
+    this.setLines([], this.h);
+  }
+
+  loadHistory(cx, more = false) {
+    const context = this.context, root = this.root, on = this.on;
+    if (!root || this.hloading) return;
+    this.hloading = true; this.herror = null;
+    const skip = more ? this.commits.length : 0;
+    cx.spawn(async (cx) => {
+      try {
+        // One extra row tells us whether another page exists.
+        const r = await exec("git", [...READ, "log", "-z", `--max-count=${PAGE + 1}`, `--skip=${skip}`, "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"], { cwd: root, on });
+        if (!this.current(context)) return;
+        if (r.code !== 0) throw new Error(r.stderr.trim());
+        const list = r.stdout.split("\0").filter(Boolean).map((rec) => {
+          const [hash, short, author, time, ...subject] = rec.split("\x1f");
+          return { hash, short, author, time: Number(time), subject: subject.join("\x1f") };
+        });
+        this.moreCommits = list.length > PAGE;
+        this.commits = more ? this.commits.concat(list.slice(0, PAGE)) : list.slice(0, PAGE);
+      } catch (e) { if (this.current(context)) this.herror = String(e).replace(/^Error:\s*/, ""); }
+      finally { if (this.current(context)) this.hloading = false; cx.notify(); }
+    });
+    cx.notify();
+  }
+
+  pickCommit(hash, cx) {
+    const context = this.context, root = this.root, on = this.on;
+    this.commitFile = null; this.commitFiles = []; this.setLines([], this.h);
+    if (this.commitOpen === hash) { this.commitOpen = null; cx.notify(); return; }
+    this.commitOpen = hash;
+    cx.spawn(async (cx) => {
+      try {
+        // Merge commits list nothing here: diff-tree shows no files without -m.
+        const r = await exec("git", [...READ, "diff-tree", "--no-commit-id", "--numstat", "-z", "-r", "--root", "--no-renames", hash], { cwd: root, on });
+        if (r.code !== 0) throw new Error(r.stderr.trim());
+        if (!this.current(context) || this.commitOpen !== hash) return;
+        this.commitFiles = r.stdout.split("\0").slice(0, 1000).flatMap((entry) => {
+          const [a, d, ...parts] = entry.split("\t");
+          return parts.length ? [{ path: parts.join("\t"), add: Number(a) || 0, del: Number(d) || 0 }] : [];
+        });
+      } catch (e) { if (this.current(context)) this.herror = String(e).replace(/^Error:\s*/, ""); }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  pickCommitFile(path, cx) {
+    const context = this.context, root = this.root, on = this.on, hash = this.commitOpen;
+    this.setLines([], this.h);
+    if (this.commitFile === path) { this.commitFile = null; cx.notify(); return; }
+    this.commitFile = path;
+    cx.spawn(async (cx) => {
+      let lines;
+      try {
+        const r = await exec("git", ["--literal-pathspecs", ...READ, "show", "--no-ext-diff", "--no-textconv", "--no-color", "--format=", hash, "--", path], { cwd: root, on });
+        if (r.code !== 0) throw new Error(r.stderr.trim());
+        const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
+        lines = first < 0 ? ["Binary file changed or no text diff"] : all.slice(first);
+      } catch { lines = ["Cannot preview this diff (too large or unreadable)"]; }
+      if (this.current(context) && this.commitOpen === hash && this.commitFile === path) this.setLines(lines.slice(0, 1500).map(clip), this.h);
+      cx.notify();
+    });
+    cx.notify();
   }
 
   pick(path, cx) {
@@ -394,9 +474,9 @@ export default class Changes extends View {
   }
 
   // Folders first, and a folder with one folder inside and no files shows as "a/b".
-  treeRows() {
+  treeRows(files = this.files, folded = this.folded) {
     const root = { dirs: new Map(), files: [] };
-    for (const f of this.files) {
+    for (const f of files) {
       const parts = f.path.split("/"), name = parts.pop();
       let node = root, path = "";
       for (const part of parts) {
@@ -417,7 +497,7 @@ export default class Changes extends View {
           label += `/${name}`; last = next;
         }
         out.push({ dir: true, name: label, path: last.path, depth, ...total(last) });
-        if (!this.folded.has(last.path)) walk(last, depth + 1);
+        if (!folded.has(last.path)) walk(last, depth + 1);
       }
       for (const entry of node.files.sort((a, b) => a.name.localeCompare(b.name))) out.push({ ...entry, depth });
     };
@@ -425,13 +505,51 @@ export default class Changes extends View {
     return out;
   }
 
-  gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
+  historyRows(t) {
+    const out = [];
+    for (const c of this.commits) {
+      const open = this.commitOpen === c.hash;
+      out.push(v_flex().id(`commit-${c.hash}`).flex_none().px(8).py(4).rounded(7).cursor_pointer().when(open, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.pickCommit(c.hash, cx))
+        .child(div().truncate().child(c.subject || "(no subject)"))
+        .child(h_flex().gap(8).text_size(11).text_color(t.dim).child(div().flex_none().text_color(t.accent).child(c.short))
+          .child(div().flex_1().min_w(0).truncate().child(c.author)).child(div().flex_none().child(ago(c.time)))));
+      if (!open) continue;
+      for (const row of this.treeRows(this.commitFiles, this.hfolded)) {
+        const pad = 22 + row.depth * 14;
+        if (row.dir) {
+          const folded = this.hfolded.has(row.path);
+          out.push(h_flex().id(`hdir-${row.path}`).h(28).flex_none().pl(pad).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+            .on_click((_e, cx) => { if (!this.hfolded.delete(row.path)) this.hfolded.add(row.path); cx.notify(); })
+            .child(svg(`mods/workbench-git/chevron-${folded ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
+            .child(svg("mods/workbench-git/folder.svg").size(14).flex_none().text_color(t.muted))
+            .child(div().flex_1().min_w(0).truncate().child(row.name))
+            .when(row.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${row.add}`)))
+            .when(row.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${row.del}`))));
+          continue;
+        }
+        const f = row.file;
+        out.push(h_flex().id(`hfile-${f.path}`).h(28).flex_none().pl(pad).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(this.commitFile === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.pickCommitFile(f.path, cx))
+          .child(div().w(12).flex_none())
+          .child(svg("mods/workbench-git/file.svg").size(14).flex_none().text_color(t.muted))
+          .child(div().flex_1().min_w(0).truncate().child(row.name))
+          .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
+          .when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`))));
+      }
+    }
+    if (this.moreCommits) out.push(div().id("history-more").h(28).flex_none().flex().items_center().justify_center().rounded(7).text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => this.loadHistory(cx, true)).child(this.hloading ? "Loading…" : "Load more"));
+    return out;
+  }
 
-  diffRow({ kind, number, text }, t, size) {
+  gutter(size, d = this) { return Math.ceil(d.gutterChars * charWidth(size)) + 2; }
+
+  diffRow({ kind, number, text }, t, size, d) {
     const height = rowHeight(size);
     if (kind === "@") return div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
     return h_flex().w_full().h(height).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
+      .child(div().w(this.gutter(size, d)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
       .child(div().flex_1().min_w(0).truncate().child(text));
   }
 
@@ -440,10 +558,17 @@ export default class Changes extends View {
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const tree = this.treeRows();
+    const histRows = this.tab === "history" ? this.historyRows(t) : [];
+    const d = this.tab === "history" ? this.h : this;
     const plural = (n) => `${n} commit${n === 1 ? "" : "s"}`;
     const iconButton = (id, icon, active, tip, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6)
       .text_color(active ? t.foreground : t.dim).when(active, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)))
       .tooltip(tip).accessibility_label(tip).on_click((_e, cx) => action(cx)).child(svg(icon).size(14));
+    const history = this.tab === "history";
+    const tabButton = (id, label) => div().id(`tab-${id}`).h(26).px(10).flex_none().flex().items_center().rounded(6).cursor_pointer()
+      .when(this.tab === id, (e) => e.bg(t.selected).text_color(t.foreground).font_semibold())
+      .when(this.tab !== id, (e) => e.text_color(t.dim).hover((s) => s.bg(t.hover)))
+      .on_click((_e, cx) => { if (this.tab !== id) { this.tab = id; if (id === "history") this.loadHistory(cx); } cx.notify(); }).child(label);
     const kind = this.pullKind();
     const pullTip = this.pulling ? (this.pullingKind === "fetch" ? "Fetching…" : "Pulling…") : kind === "pull" ? `Pull ${plural(this.behind)}` : "Fetch";
     const pushTip = this.pushing ? "Pushing…" : !this.hasCommits ? "No commits yet" : this.ahead === 0 ? "Nothing to push" : this.ahead === null ? "Push (no upstream branch yet)" : `Push ${plural(this.ahead)}`;
@@ -470,19 +595,19 @@ export default class Changes extends View {
       .child(h_flex().h(bare ? 38 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(this.files.length > 0, (e) => e.child(this.checkbox("check-all", this.files.map((f) => f.path), t)))
-        .child((bare ? div().font_medium() : div().font_semibold()).child("Changes"))
-        .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(selected.length === this.files.length ? `${this.files.length} files` : `${selected.length}/${this.files.length} files`))
-        .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
+        .when(!history && this.files.length > 0, (e) => e.child(this.checkbox("check-all", this.files.map((f) => f.path), t)))
+        .child(tabButton("changes", "Changes")).child(tabButton("history", "History"))
+        .when(!history, (e) => e.child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(selected.length === this.files.length ? `${this.files.length} files` : `${selected.length}/${this.files.length} files`)))
+        .child(div().flex_1()).when(!history, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
         .child(iconButton("pull", `mods/workbench-git/${kind}.svg`, this.syncable(), pullTip, (cx) => this.sync(cx, kind)))
         .child(iconButton("push", "mods/workbench-git/push.svg", this.pushable(), pushTip, (cx) => this.sync(cx, "push"))))
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
       .child(div().min_h(44).relative()
         // 40/60 with the diff by default, but a short list does not stretch past its rows.
-        .when(this.listH === null, (e) => e.flex_basis(0).flex_grow(4).flex_shrink(1).max_h(tree.length * 30 + 12))
+        .when(this.listH === null, (e) => e.flex_basis(0).flex_grow(4).flex_shrink(1).max_h((history ? histRows.length * 40 : tree.length * 30) + 12))
         .when(this.listH !== null, (e) => e.h(this.listH).flex_none())
         .on_size_change(({ height }) => { this.listBox = height / settings().zoom; })
-        .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2).children(tree.map((row) => {
+        .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2).children(history ? histRows : tree.map((row) => {
         const pad = 8 + row.depth * 14;
         if (row.dir) {
           const folded = this.folded.has(row.path);
@@ -503,7 +628,8 @@ export default class Changes extends View {
           .child(div().flex_1().min_w(0).truncate().child(row.name))
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
           .child(div().w(12).flex_none().text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" || f.status === "U" ? t.ansi1 : f.status === "?" ? t.muted : t.blocked).child(f.status));
-      })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
+      })).when(!history && !this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder"))))
+        .when(history && !this.commits.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.herror || (this.hloading ? "Loading history…" : this.root ? "No commits" : this.error || "No folder")))))
         .child(Scrollbar.vertical("changes-list").absolute().inset_0()))
       .child(div().id("changes-split").h(7).flex_none().flex().items_center().cursor_row_resize().hover((e) => e.bg(t.hover))
         .on_mouse_down("left", (e, cx) => {
@@ -512,15 +638,15 @@ export default class Changes extends View {
           this.drag = { y: e.position.y, h: this.listBox };
         })
         .child(div().w_full().h(1).bg(t.border)))
-      .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
+      .when(this.limited && !history, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
       .child(div().flex_basis(0).flex_grow(6).flex_shrink(1).min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
+          .child(div().w_full().min_w(Math.max(300, d.longest * charWidth(size) + this.gutter(size, d) + 20)).h_full().child(v_virtual_list("changes-diff", d.rows.length, rowHeight(size), (i) => String(i),
+            (range) => d.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size, d))).size_full())))
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
-        .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes"))))
-      .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
-      .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
+        .when(history ? Boolean(this.commitOpen) && !this.commitFile && this.commitFiles.length > 0 : !this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes"))))
+      .when(Boolean(this.note) && !history, (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
+      .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border).when(history, (e) => e.hidden())
         .child(div().id("commit-message").w_full().min_w(0).px(10).py(6).rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
         .child(h_flex().gap(8)
           .child(this.commitButton("commit", enabled, "commit", this.busy && !this.pushing ? "Committing…" : "Commit", false, t))
