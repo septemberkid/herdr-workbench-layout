@@ -392,7 +392,8 @@ export default class Changes extends View {
         .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
       .child(div().min_h(44).relative()
-        .when(this.listH === null, (e) => e.flex_1().max_h(tree.length * 30 + 12))
+        // 40/60 with the diff by default, but a short list does not stretch past its rows.
+        .when(this.listH === null, (e) => e.flex_basis(0).flex_grow(4).flex_shrink(1).max_h(tree.length * 30 + 12))
         .when(this.listH !== null, (e) => e.h(this.listH).flex_none())
         .on_size_change(({ height }) => { this.listBox = height / settings().zoom; })
         .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2).children(tree.map((row) => {
@@ -424,7 +425,7 @@ export default class Changes extends View {
         })
         .child(div().w_full().h(1).bg(t.border)))
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
-      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+      .child(div().flex_basis(0).flex_grow(6).flex_shrink(1).min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
             (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
