@@ -1,6 +1,6 @@
 // Clone of Herdr's changes mod, styled like workbench-files.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -94,13 +94,13 @@ export default class Changes extends View {
     this.ahead = null; this.behind = null; this.pushing = false;
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
     this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
-    this.input = InputState.new({ placeholder: "Commit message" });
+    this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
+    this.input.set_auto_grow(2, 8);
     this.input.on("change", (_e, cx) => {
       const hadMessage = Boolean(this.message.trim());
       this.message = this.input.value();
       if (hadMessage !== Boolean(this.message.trim())) cx.notify();
     });
-    this.input.on("submit", (_e, cx) => this.commit(cx));
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
     this.refresh(cx);
@@ -425,13 +425,14 @@ export default class Changes extends View {
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes"))))
       .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
-      .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
-        .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(div().id("commit").h(32).px(12).gap(6).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(svg("mods/workbench-git/commit.svg").size(14).flex_none()).child(this.busy ? "Committing…" : "Commit"))
-        .child(div().id("push").h(32).px(12).gap(6).flex().items_center().rounded(8).text_size(12)
+      .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
+        .child(div().id("commit-message").w_full().min_w(0).px(10).py(6).rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
+        .child(h_flex().gap(8)
+        .child(div().id("commit").h(32).px(12).gap(6).flex_1().flex().items_center().justify_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(svg("mods/workbench-git/commit.svg").size(14).flex_none()).child(this.busy ? "Committing…" : "Commit"))
+        .child(div().id("push").h(32).px(12).gap(6).flex_1().flex().items_center().justify_center().rounded(8).text_size(12)
           .bg(canPush ? t.solid : t.raised).text_color(canPush ? t.solid_foreground : t.dim)
           .when(canPush, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88)))
           .tooltip(this.ahead === 0 ? "Nothing to push" : "git push").on_click((_e, cx) => this.push(cx))
-          .child(svg("mods/workbench-git/push.svg").size(14).flex_none()).child(this.pushing ? "Pushing…" : this.ahead > 0 ? `Push ${this.ahead}` : "Push")));
+          .child(svg("mods/workbench-git/push.svg").size(14).flex_none()).child(this.pushing ? "Pushing…" : this.ahead > 0 ? `Push ${this.ahead}` : "Push"))));
   }
 }
