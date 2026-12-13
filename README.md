@@ -80,6 +80,7 @@ A file browser for the focused pane's folder, on the right of the panes. It is h
   - Windows: `explorer`, `start`, and the system's Open with dialog. Not available when Herdr uses WSL.
   - Only Linux was tested.
 - **Editing:** Save with `ctrl-s` (or `cmd-s`) or the Save chip. Saving is refused when the file changed on disk since it was opened, and a Reload button shows up. Files from remote machines and files over 400 KB are read-only, and so is anything that `writeTextFile` cannot write. Leaving a file with unsaved edits asks you to press the back arrow twice. If focus moves to a pane in another folder, the edits are kept and come back when you return, unless the file changed on disk in the meantime.
+- **Open in the center:** while a file is open, the expand button at the right of the panel header moves the editor to the whole center and hides the terminal panes until you press Close. The panel keeps its tree, so you can pick the next file there. Save, Read-only and the unsaved-edits rules are the same. With unsaved edits, clicking another file in the tree asks you to click it again before it drops them. Close returns the editor to the panel with the edits kept. Opening Review closes the editor and the other way round. The editor belongs to the Files panel, so keep that panel on Files: if you switch it to Git, the center keeps the last state and Close still works.
 
 ## Git panel
 

@@ -699,6 +699,8 @@ export default class Changes extends View {
 
   toggleReview() {
     const opening = Boolean(findNode(layout(), "review")?.hidden);
+    // Review and the file editor share the center, so opening one closes the other.
+    if (opening) run("layout.hide", { id: "editor" });
     run(opening ? "layout.show" : "layout.hide", { id: "review" });
     run(opening ? "layout.hide" : "layout.show", { id: "main" });
   }

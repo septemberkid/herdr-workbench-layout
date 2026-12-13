@@ -188,6 +188,17 @@
               }
             },
             {
+              "id": "editor",
+              "type": "block",
+              "hidden": true,
+              "content": {
+                "mod": "workbench-files",
+                "props": {
+                  "part": "editor"
+                }
+              }
+            },
+            {
               "id": "files-panel",
               "type": "column",
               "hidden": true,
