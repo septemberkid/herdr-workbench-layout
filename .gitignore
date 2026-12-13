@@ -1,0 +1,30 @@
+# JetBrains
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# Visual Studio
+.vs/
+
+# Zed, Fleet, Sublime
+.zed/
+.fleet/
+*.sublime-project
+*.sublime-workspace
+
+# Vim, Emacs
+*.swp
+*.swo
+*~
+\#*\#
+.\#*
+
+# OS
+.DS_Store
+Thumbs.db
