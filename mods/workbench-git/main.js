@@ -1,7 +1,7 @@
 // Based on Herdr's changes mod 0.1.21 (Apache-2.0). Modified: tree, checkboxes, fetch/pull/push, toasts, workbench styling.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, notify, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { agents, hc, spaces, panes, focused, notify, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -76,6 +76,8 @@ const rowHeight = size => Math.ceil(size * 1.8), charWidth = size => size * 0.64
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
 const PAGE = 100;
+// Search reads this many recent commits in one call and filters them here.
+const SEARCH_SCAN = 2000;
 const clip = (line) => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line;
 // Compact age: 5m, 3h, 2d, 4w, 6mo, 1y.
 function ago(sec) {
@@ -113,6 +115,16 @@ export default class Changes extends View {
     });
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    this.query = ""; this.queryDue = 0; this.searching = false;
+    this.search = TextareaState.new({ placeholder: "Search commits (message, author, hash)", rows: 1 });
+    this.search.on("change", (_e, cx) => {
+      const value = this.search.value().replace(/\n/g, "");
+      if (value === this.query) return;
+      this.query = value; this.queryDue = Date.now() + 300;
+      cx.notify();
+    });
+    this.search.on("focus", (_e, cx) => { this.searching = true; cx.notify(); });
+    this.search.on("blur", (_e, cx) => { this.searching = false; cx.notify(); });
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
@@ -122,6 +134,7 @@ export default class Changes extends View {
     const refocused = active && this.windowActive === false;
     this.windowActive = active;
     if (!context) return;
+    if (this.queryDue && this.tab === "history" && Date.now() >= this.queryDue) this.loadHistory(cx);
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
     if (!active || this.loading || this.busy) return;
     const now = Date.now();
@@ -162,7 +175,7 @@ export default class Changes extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0, changed: new Set(), changedAll: false, counts: new Map() }; this.root = null; this.tab = "changes"; this.resetHistory(); this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
+      this.context = { key: next, on, dirtyAt: 0, changed: new Set(), changedAll: false, counts: new Map() }; this.root = null; this.tab = "changes"; this.query = ""; this.queryDue = 0; this.search.set_value(""); this.resetHistory(); this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.loading = false;
     }
@@ -291,25 +304,31 @@ export default class Changes extends View {
 
   resetHistory() {
     this.commits = []; this.moreCommits = false; this.hloading = false; this.herror = null;
-    this.commitOpen = null; this.commitFiles = []; this.commitFile = null; this.hfolded = new Set();
+    this.commitOpen = null; this.commitFiles = []; this.commitFile = null; this.hfolded = new Set(); this.asking = false; this.capped = false;
     this.setLines([], this.h);
   }
 
   loadHistory(cx, more = false) {
     const context = this.context, root = this.root, on = this.on;
     if (!root || this.hloading) return;
-    this.hloading = true; this.herror = null;
-    const skip = more ? this.commits.length : 0;
+    this.hloading = true; this.herror = null; this.queryDue = 0;
+    const q = this.query.trim().toLowerCase(), skip = more && !q ? this.commits.length : 0;
     cx.spawn(async (cx) => {
       try {
         // One extra row tells us whether another page exists.
-        const r = await exec("git", [...READ, "log", "-z", `--max-count=${PAGE + 1}`, `--skip=${skip}`, "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"], { cwd: root, on });
+        const r = await exec("git", [...READ, "log", "-z", `--max-count=${q ? SEARCH_SCAN : PAGE + 1}`, `--skip=${skip}`, "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"], { cwd: root, on });
         if (!this.current(context)) return;
         if (r.code !== 0) throw new Error(r.stderr.trim());
         const list = r.stdout.split("\0").filter(Boolean).map((rec) => {
           const [hash, short, author, time, ...subject] = rec.split("\x1f");
           return { hash, short, author, time: Number(time), subject: subject.join("\x1f") };
         });
+        if (q) {
+          this.commits = list.filter((c) => c.subject.toLowerCase().includes(q) || c.author.toLowerCase().includes(q) || c.hash.startsWith(q));
+          this.moreCommits = false; this.capped = list.length >= SEARCH_SCAN;
+          return;
+        }
+        this.capped = false;
         this.moreCommits = list.length > PAGE;
         this.commits = more ? this.commits.concat(list.slice(0, PAGE)) : list.slice(0, PAGE);
       } catch (e) { if (this.current(context)) this.herror = String(e).replace(/^Error:\s*/, ""); }
@@ -320,7 +339,7 @@ export default class Changes extends View {
 
   pickCommit(hash, cx) {
     const context = this.context, root = this.root, on = this.on;
-    this.commitFile = null; this.commitFiles = []; this.setLines([], this.h);
+    this.commitFile = null; this.commitFiles = []; this.asking = false; this.setLines([], this.h);
     if (this.commitOpen === hash) { this.commitOpen = null; cx.notify(); return; }
     this.commitOpen = hash;
     cx.spawn(async (cx) => {
@@ -505,6 +524,37 @@ export default class Changes extends View {
     return out;
   }
 
+  askAgent(agent, cx) {
+    const c = this.commits.find((x) => x.hash === this.commitOpen);
+    if (!c) return;
+    this.asking = false;
+    // The agent reads the diff itself, so a big commit does not turn into a huge paste.
+    const prompt = `In ${this.root}, review commit ${c.short} ("${c.subject}") by ${c.author}. Run \`git show ${c.hash}\` to read the change, explain what it does, and flag any risks.`;
+    const label = agent.pane_name || agent.title || agent.program.name;
+    cx.spawn(async (cx) => {
+      try {
+        // --if idle: never type into an agent that is working or waiting on a dialog.
+        const r = await hc(["send", agent.address, prompt, "--if", "idle"]);
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+        notify({ title: "Sent to agent", body: `${label}: ${c.short}`, level: "success" });
+      } catch (e) {
+        notify({ title: "Could not send to agent", body: `${label}: ${String(e).replace(/^Error:\s*/, "").split("\n", 1)[0]}`, level: "error" });
+      }
+    });
+    cx.notify();
+  }
+
+  askBar(t) {
+    const list = agents();
+    return v_flex().flex_none().p(10).gap(6).border_t(1).border_color(t.border)
+      .child(div().id("ask-agent").h(32).px(10).flex().items_center().justify_center().rounded(8).bg(t.solid).text_color(t.solid_foreground).text_size(12).cursor_pointer().hover((s) => s.opacity(0.88))
+        .on_click((_e, cx) => { this.asking = !this.asking; cx.notify(); }).child(this.asking ? "Cancel" : "Ask agent about this commit"))
+      .when(this.asking, (e) => e.child(v_flex().gap(2).children(list.length ? list.map((a) => h_flex().id(`ask-${a.address}`).h(28).px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.askAgent(a, cx))
+        .child(div().flex_1().min_w(0).truncate().child(a.pane_name || a.title || a.program.name))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(`${a.space_name} · ${a.status}`))) : [div().p(8).text_color(t.dim).child("No agents running")])));
+  }
+
   historyRows(t) {
     const out = [];
     for (const c of this.commits) {
@@ -538,6 +588,7 @@ export default class Changes extends View {
           .when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`))));
       }
     }
+    if (this.capped) out.push(div().flex_none().px(8).py(4).text_size(11).text_color(t.dim).child(`Searched the latest ${SEARCH_SCAN} commits`));
     if (this.moreCommits) out.push(div().id("history-more").h(28).flex_none().flex().items_center().justify_center().rounded(7).text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.loadHistory(cx, true)).child(this.hloading ? "Loading…" : "Load more"));
     return out;
@@ -590,7 +641,7 @@ export default class Changes extends View {
       })
       .on_window_mouse_up("left", () => { this.drag = null; })
       .on_key_down((e, cx) => {
-        if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
+        if (e.key === "escape" && (this.typing || this.searching)) { this.typing = false; this.searching = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
       })
       .child(h_flex().h(bare ? 38 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
@@ -601,6 +652,7 @@ export default class Changes extends View {
         .child(div().flex_1()).when(!history, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
         .child(iconButton("pull", `mods/workbench-git/${kind}.svg`, this.syncable(), pullTip, (cx) => this.sync(cx, kind)))
         .child(iconButton("push", "mods/workbench-git/push.svg", this.pushable(), pushTip, (cx) => this.sync(cx, "push"))))
+      .when(history, (e) => e.child(div().flex_none().px(10).py(6).child(div().id("history-search").w_full().min_w(0).px(10).py(5).rounded(8).border_1().border_color(this.searching ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.search).w_full().text_size(12).text_color(t.foreground)))))
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
       .child(div().min_h(44).relative()
         // 40/60 with the diff by default, but a short list does not stretch past its rows.
@@ -629,7 +681,7 @@ export default class Changes extends View {
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
           .child(div().w(12).flex_none().text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" || f.status === "U" ? t.ansi1 : f.status === "?" ? t.muted : t.blocked).child(f.status));
       })).when(!history && !this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder"))))
-        .when(history && !this.commits.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.herror || (this.hloading ? "Loading history…" : this.root ? "No commits" : this.error || "No folder")))))
+        .when(history && !this.commits.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.herror || (this.hloading ? "Loading history…" : this.root ? (this.query.trim() ? "No matching commits" : "No commits") : this.error || "No folder")))))
         .child(Scrollbar.vertical("changes-list").absolute().inset_0()))
       .child(div().id("changes-split").h(7).flex_none().flex().items_center().cursor_row_resize().hover((e) => e.bg(t.hover))
         .on_mouse_down("left", (e, cx) => {
@@ -650,6 +702,7 @@ export default class Changes extends View {
         .child(div().id("commit-message").w_full().min_w(0).px(10).py(6).rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
         .child(h_flex().gap(8)
           .child(this.commitButton("commit", enabled, "commit", this.busy && !this.pushing ? "Committing…" : "Commit", false, t))
-          .child(this.commitButton("commit-push", enabled, "push", this.pushing && this.busy ? "Pushing…" : "Commit and Push", true, t))));
+          .child(this.commitButton("commit-push", enabled, "push", this.pushing && this.busy ? "Pushing…" : "Commit and Push", true, t))))
+      .when(history && Boolean(this.commitOpen), (e) => e.child(this.askBar(t)));
   }
 }
