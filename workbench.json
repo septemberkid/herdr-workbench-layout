@@ -177,6 +177,17 @@
               }
             },
             {
+              "id": "review",
+              "type": "block",
+              "hidden": true,
+              "content": {
+                "mod": "workbench-git",
+                "props": {
+                  "part": "review"
+                }
+              }
+            },
+            {
               "id": "files-panel",
               "type": "column",
               "hidden": true,

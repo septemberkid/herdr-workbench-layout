@@ -1,10 +1,12 @@
 // Based on Herdr's changes mod 0.1.21 (Apache-2.0). Modified: tree, checkboxes, fetch/pull/push, toasts, workbench styling.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
-import { agents, hc, spaces, panes, focused, notify, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { agents, hc, spaces, panes, focused, notify, exec, readTextFile, watchFolder, theme, settings, window, props, run, layout } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+// The review block is a second copy of this view: it reads the diff from the panel copy through here.
+const hub = globalThis[Symbol.for("herdr.workbenchGit.hub")] ??= { panel: null };
 
 async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
   const repo = JSON.stringify([on, root]), now = Date.now();
@@ -112,8 +114,39 @@ function diffRows(lines) {
   });
 }
 
+const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((hit, child) => hit ?? findNode(child, id), null);
+
+// Pairs each run of removed lines with the added lines that follow it, so both sides line up.
+const splitCache = new WeakMap();
+function splitRows(rows) {
+  const cached = splitCache.get(rows);
+  if (cached) return cached;
+  const out = [];
+  for (let i = 0; i < rows.length;) {
+    const row = rows[i];
+    if (row.kind !== "-" && row.kind !== "+") { out.push(row.kind === " " ? { left: row, right: row } : row); i++; continue; }
+    const del = [], add = [];
+    while (rows[i]?.kind === "-") del.push(rows[i++]);
+    while (rows[i]?.kind === "+") add.push(rows[i++]);
+    for (let n = 0; n < Math.max(del.length, add.length); n++) out.push({ left: del[n] ?? null, right: add[n] ?? null });
+  }
+  splitCache.set(rows, out);
+  return out;
+}
+
 export default class Changes extends View {
   init(_props, cx) {
+    if (props()?.part === "review") {
+      this.review = true; this.split = true; this.handle = cx.focus_handle();
+      // Cheap identity check: the panel swaps its rows array on every load, so a change shows up here.
+      cx.timer.every(250, cx => {
+        const p = hub.panel, d = p?.tab === "history" ? p.h : p;
+        const seen = [p, d?.rows, p?.tab, p?.open, p?.commitFile];
+        if (!this.seen || seen.some((v, i) => v !== this.seen[i])) { this.seen = seen; cx.notify(); }
+      });
+      return;
+    }
+    hub.panel = this;
     this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false; this.pulling = false; this.pullingKind = null;
     this.tab = "changes"; this.h = { rows: [], longest: 0, gutterChars: 4 }; this.resetHistory();
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
@@ -664,7 +697,49 @@ export default class Changes extends View {
       .child(div().flex_1().min_w(0).truncate().child(text));
   }
 
+  toggleReview() {
+    const opening = Boolean(findNode(layout(), "review")?.hidden);
+    run(opening ? "layout.show" : "layout.hide", { id: "review" });
+    run(opening ? "layout.hide" : "layout.show", { id: "main" });
+  }
+
+  splitRow(row, t, size, d) {
+    const height = rowHeight(size);
+    if (row.kind === "@" || row.kind === "") return this.diffRow(row, t, size, d);
+    const half = (side, kind) => h_flex().flex_1().min_w(0).h_full().gap(10)
+      .when(side?.kind === "+", (e) => e.bg(t.ansi2 + "18")).when(side?.kind === "-", (e) => e.bg(t.ansi1 + "18"))
+      .when(!side, (e) => e.bg(t.raised))
+      .child(div().w(this.gutter(size, d)).flex_none().text_right().text_color(t.dim).child(side ? String(side.number) : ""))
+      .child(div().flex_1().min_w(0).truncate().child(side ? side.text : ""));
+    return h_flex().w_full().h(height).flex_none().gap(1).child(half(row.left)).child(half(row.right));
+  }
+
+  renderReview(cx) {
+    const t = theme(), size = settings().font_size, p = hub.panel, history = p?.tab === "history";
+    const d = history ? p?.h : p, path = history ? p?.commitFile : p?.open;
+    const button = (id, label, active, action) => div().id(id).h(26).px(10).flex_none().flex().items_center().rounded(6).cursor_pointer()
+      .when(active, (e) => e.bg(t.selected).text_color(t.foreground).font_semibold())
+      .when(!active, (e) => e.text_color(t.dim).hover((s) => s.bg(t.hover)))
+      .on_click((_e, cx) => action(cx)).child(label);
+    const rows = d && path ? (this.split ? splitRows(d.rows) : d.rows) : [];
+    // Split halves are 50% each and cut long lines: sizing them to the longest line pushes the right side off screen.
+    const wide = this.split || !d ? 300 : Math.max(300, d.longest * charWidth(size) + this.gutter(size, d) + 20);
+    return v_flex().id("review").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .rounded(12).bg(t.surface).border_1().border_color(t.border).track_focus(this.handle)
+      .child(h_flex().h(38).flex_none().px(14).gap(8).items_center().text_size(12.5).border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).truncate().text_color(path ? t.foreground : t.dim).child(path ?? "Pick a file in the Git panel"))
+        .child(button("review-unified", "Unified", !this.split, (cx) => { this.split = false; cx.notify(); }))
+        .child(button("review-split", "Split", this.split, (cx) => { this.split = true; cx.notify(); }))
+        .child(button("review-close", "Close", false, () => p ? p.toggleReview() : this.toggleReview())))
+      .child(div().flex_basis(0).flex_grow(1).min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+        .child(div().id("review-diff-x").size_full().overflow_x_scrollbar()
+          .child(div().w_full().min_w(wide).h_full().child(v_virtual_list("review-diff", rows.length, rowHeight(size), (i) => String(i),
+            (range) => rows.slice(range.start, range.end).map((row) => this.split ? this.splitRow(row, t, size, d) : this.diffRow(row, t, size, d))).size_full())))
+        .child(Scrollbar.vertical("review-diff").viewport_from_layout().absolute().inset_0()));
+  }
+
   render(cx) {
+    if (this.review) return this.renderReview(cx);
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
@@ -710,6 +785,7 @@ export default class Changes extends View {
         .child(tabButton("changes", "Changes")).child(tabButton("history", "History"))
         .when(!history, (e) => e.child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(selected.length === this.files.length ? `${this.files.length} files` : `${selected.length}/${this.files.length} files`)))
         .child(div().flex_1()).when(!history, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
+        .child(iconButton("review", "mods/workbench-git/expand.svg", true, "Review in the center", () => this.toggleReview()))
         .child(iconButton("pull", `mods/workbench-git/${kind}.svg`, this.syncable(), pullTip, (cx) => this.sync(cx, kind)))
         .child(iconButton("push", "mods/workbench-git/push.svg", this.pushable(), pushTip, (cx) => this.sync(cx, "push"))))
       .when(history, (e) => e.child(div().flex_none().px(10).py(6).child(div().id("history-search").w_full().min_w(0).px(10).py(5).rounded(8).border_1().border_color(this.searching ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.search).w_full().text_size(12).text_color(t.foreground)))))
