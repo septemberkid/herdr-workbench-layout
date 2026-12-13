@@ -69,7 +69,7 @@ Settings > Look, in the Workbench card:
 
 A file browser for the focused pane's folder, on the right of the panes. It is hidden at start. Two buttons at the right end of the tab bar, next to the window buttons, show the Files or the Git view in it. Clicking the active button hides the panel. There is no setting for it.
 
-- **Git marks:** files show `A`, `M`, `D` or `U`. A folder shows a `●` in the color of the most urgent mark inside it, so changes show while the folder is folded.
+- **Git marks:** files show `?` (untracked), `A` (staged as new), `M`, `D` or `U`. The Git panel uses the same letters. A folder shows a `●` in the color of the most urgent mark inside it, so changes show while the folder is folded.
 - **Search:** matches file names across the whole folder (all words must match, case-insensitive). Clicking a result opens the preview. Search needs `sh` and uses `git ls-files` when it can, so it does not work on Windows without WSL.
 - **Right-click menu:** a folder gets Open folder (for the root folder, click the folder icon in the header, or right-click the header or the empty space below the tree), a file gets Open plus the apps registered for its type. Remote spaces get no menu, because the app would open on this computer. How it works per system:
   - Linux: `xdg-open`, and `gio` and `gtk-launch` for the app list.

@@ -209,7 +209,7 @@ export default class Files extends View {
           if (request.urgent && request.after > started) context.catchUp = true;
           if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
             const xy = entry.slice(0, 2);
-            marks[under(root, entry.slice(3))] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+            marks[under(root, entry.slice(3))] = xy === "??" ? "?" : xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
           }
         } else {
           context.watchAt = Date.now();
@@ -339,18 +339,18 @@ export default class Files extends View {
         .child(svg("mods/workbench-files/file.svg").size(14).flex_none().text_color(t.muted))
         .child(div().flex_none().max_w(160).truncate().child(name))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
+        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : mark === "?" ? t.muted : t.blocked).child(mark)));
     });
   }
 
   // A folder carries the most urgent mark of anything below it, so changes show while it is folded.
   dirMarks() {
     if (this.dirMarkCache?.marks === this.marks) return this.dirMarkCache.map;
-    const rank = { U: 4, D: 3, M: 2, A: 1 }, map = new Map();
+    const rank = { U: 4, D: 3, M: 2, A: 1, "?": 0 }, map = new Map();
     for (const [path, mark] of Object.entries(this.marks)) {
       for (let cut = path.lastIndexOf("/"); cut > 0; cut = path.lastIndexOf("/", cut - 1)) {
         const dir = path.slice(0, cut);
-        if ((rank[map.get(dir)] ?? 0) < rank[mark]) map.set(dir, mark);
+        if ((rank[map.get(dir)] ?? -1) < rank[mark]) map.set(dir, mark);
       }
     }
     this.dirMarkCache = { marks: this.marks, map };
@@ -369,7 +369,7 @@ export default class Files extends View {
         .child(entry.dir ? svg(`mods/workbench-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/workbench-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(entry.dir ? "●" : mark))));
+        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : mark === "?" ? t.muted : t.blocked).child(entry.dir ? "●" : mark))));
       if (entry.dir && open) this.rows(path, depth + 1, out, t);
     }
     return out;

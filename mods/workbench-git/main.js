@@ -209,7 +209,7 @@ export default class Changes extends View {
         for (const entry of shown) {
           const xy = entry.slice(0, 2), path = entry.slice(3), fresh = xy === "??";
           const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
-          const s = conflict ? "U" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
+          const s = conflict ? "U" : xy.includes("D") ? "D" : fresh ? "?" : xy.includes("A") ? "A" : "M";
           const stat = stats[path] ?? { add: 0, del: 0 };
           files.push({ path, status: s, fresh, ...stat });
         }
@@ -490,7 +490,7 @@ export default class Changes extends View {
           .child(svg("mods/workbench-git/file.svg").size(14).flex_none().text_color(t.muted))
           .child(div().flex_1().min_w(0).truncate().child(row.name))
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
-          .child(div().w(12).flex_none().text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status));
+          .child(div().w(12).flex_none().text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" || f.status === "U" ? t.ansi1 : f.status === "?" ? t.muted : t.blocked).child(f.status));
       })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
         .child(Scrollbar.vertical("changes-list").absolute().inset_0()))
       .child(div().id("changes-split").h(7).flex_none().flex().items_center().cursor_row_resize().hover((e) => e.bg(t.hover))
