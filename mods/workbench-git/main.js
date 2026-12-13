@@ -1,7 +1,7 @@
 // Clone of Herdr's changes mod, styled like workbench-files.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, notify, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -289,6 +289,7 @@ export default class Changes extends View {
   commit(cx, andPush = false) {
     if (!this.message.trim() || !this.root || this.busy || this.loading || this.pushing || this.pulling || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
+    const name = root.split(/[\\/]/).pop();
     this.busy = true; this.note = null;
     cx.spawn(async (cx) => {
       let committed = false;
@@ -300,9 +301,11 @@ export default class Changes extends View {
           this.pushing = true; cx.notify();
           await this.git(root, on, ["push"], 120000);
         }
+        notify({ title: andPush ? "Committed and pushed" : "Committed", body: `${name}: ${message.split("\n", 1)[0]}`, level: "success" });
       } catch (e) {
         const reason = String(e).replace(/^Error:\s*/, "");
         if (this.current(context)) this.note = committed ? `Committed, but push failed: ${reason}` : `Commit failed: ${reason}`;
+        notify({ title: committed ? "Committed, but push failed" : "Commit failed", body: `${name}: ${reason.split("\n", 1)[0]}`, level: "error" });
       } finally { this.busy = false; this.pushing = false; this.refresh(cx, true); cx.notify(); }
     });
     cx.notify();
@@ -334,11 +337,19 @@ export default class Changes extends View {
     if (kind === "push") this.pushing = true; else { this.pulling = true; this.pullingKind = kind; }
     this.note = null;
     const args = { push: ["push"], pull: ["pull", "--ff-only"], fetch: ["fetch"] }[kind];
+    const name = root.split(/[\\/]/).pop(), count = kind === "push" ? this.ahead : this.behind;
+    const done = { push: "Pushed", pull: "Pulled", fetch: "Fetched" }[kind];
     cx.spawn(async (cx) => {
       try {
         // Plain `git push` never forces, and a branch without upstream fails with git's own hint.
         await this.git(root, on, args, 120000);
-      } catch (e) { if (this.current(context)) this.note = `${kind[0].toUpperCase()}${kind.slice(1)} failed: ${String(e).replace(/^Error:\s*/, "")}`; }
+        const detail = kind !== "fetch" && count > 0 ? ` (${count} commit${count === 1 ? "" : "s"})` : "";
+        notify({ title: done, body: `${name}${detail}`, level: "success" });
+      } catch (e) {
+        const reason = String(e).replace(/^Error:\s*/, "");
+        if (this.current(context)) this.note = `${kind[0].toUpperCase()}${kind.slice(1)} failed: ${reason}`;
+        notify({ title: `${kind[0].toUpperCase()}${kind.slice(1)} failed`, body: `${name}: ${reason.split("\n", 1)[0]}`, level: "error" });
+      }
       finally { this.pushing = false; this.pulling = false; this.refresh(cx, true); cx.notify(); }
     });
     cx.notify();
