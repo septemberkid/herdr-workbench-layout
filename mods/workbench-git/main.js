@@ -86,6 +86,18 @@ function ago(sec) {
   return "now";
 }
 
+// "done" is an agent that finished its turn and waits for input, so it takes a prompt like "idle".
+// Working and blocked agents are refused: typing into them would interrupt a turn or answer a dialog.
+async function sendToAgent(agent, prompt) {
+  if (agent.status !== "idle" && agent.status !== "done") throw new Error(`The agent is ${agent.status}, try again when it is idle`);
+  const r = await hc(["send", agent.address, prompt]);
+  if (r.code === 0) return;
+  const raw = (r.stderr || r.stdout).trim();
+  let message = raw;
+  try { message = JSON.parse(raw).error?.message ?? raw; } catch { message = raw; } // hc prints plain text for some errors.
+  throw new Error(message);
+}
+
 // Numbers each diff line once, so a frame only draws the rows on screen.
 function diffRows(lines) {
   let old = 0, next = 0;
@@ -115,7 +127,7 @@ export default class Changes extends View {
     });
     this.input.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
-    this.query = ""; this.queryDue = 0; this.searching = false;
+    this.query = ""; this.queryDue = 0; this.searching = false; this.suggesting = false; this.suggestBusy = false;
     this.search = TextareaState.new({ placeholder: "Search commits (message, author, hash)", rows: 1 });
     this.search.on("change", (_e, cx) => {
       const value = this.search.value().replace(/\n/g, "");
@@ -175,7 +187,7 @@ export default class Changes extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0, changed: new Set(), changedAll: false, counts: new Map() }; this.root = null; this.tab = "changes"; this.query = ""; this.queryDue = 0; this.search.set_value(""); this.resetHistory(); this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
+      this.context = { key: next, on, dirtyAt: 0, changed: new Set(), changedAll: false, counts: new Map() }; this.root = null; this.tab = "changes"; this.suggesting = false; this.query = ""; this.queryDue = 0; this.search.set_value(""); this.resetHistory(); this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.loading = false;
     }
@@ -533,9 +545,7 @@ export default class Changes extends View {
     const label = agent.pane_name || agent.title || agent.program.name;
     cx.spawn(async (cx) => {
       try {
-        // --if idle: never type into an agent that is working or waiting on a dialog.
-        const r = await hc(["send", agent.address, prompt, "--if", "idle"]);
-        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+        await sendToAgent(agent, prompt);
         notify({ title: "Sent to agent", body: `${label}: ${c.short}`, level: "success" });
       } catch (e) {
         notify({ title: "Could not send to agent", body: `${label}: ${String(e).replace(/^Error:\s*/, "").split("\n", 1)[0]}`, level: "error" });
@@ -545,14 +555,64 @@ export default class Changes extends View {
   }
 
   askBar(t) {
-    const list = agents();
     return v_flex().flex_none().p(10).gap(6).border_t(1).border_color(t.border)
       .child(div().id("ask-agent").h(32).px(10).flex().items_center().justify_center().rounded(8).bg(t.solid).text_color(t.solid_foreground).text_size(12).cursor_pointer().hover((s) => s.opacity(0.88))
         .on_click((_e, cx) => { this.asking = !this.asking; cx.notify(); }).child(this.asking ? "Cancel" : "Ask agent about this commit"))
-      .when(this.asking, (e) => e.child(v_flex().gap(2).children(list.length ? list.map((a) => h_flex().id(`ask-${a.address}`).h(28).px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => this.askAgent(a, cx))
-        .child(div().flex_1().min_w(0).truncate().child(a.pane_name || a.title || a.program.name))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(`${a.space_name} · ${a.status}`))) : [div().p(8).text_color(t.dim).child("No agents running")])));
+      .when(this.asking, (e) => e.child(this.agentPicker(t, (a, cx) => this.askAgent(a, cx))));
+  }
+
+  agentPicker(t, pick) {
+    const list = agents();
+    return v_flex().gap(2).children(list.length ? list.map((a) => h_flex().id(`ask-${a.address}`).h(28).px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => pick(a, cx))
+      .child(div().flex_1().min_w(0).truncate().child(a.pane_name || a.title || a.program.name))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(`${a.space_name} · ${a.status}`))) : [div().p(8).text_color(t.dim).child("No agents running")]);
+  }
+
+  suggestBar(t) {
+    const ok = Boolean(this.root && this.selectedPaths().length && !this.busy && !this.loading && !this.suggestBusy);
+    return v_flex().gap(6)
+      .child(div().id("suggest-message").h(28).px(10).flex().items_center().justify_center().rounded(8).border_1().border_color(t.border).text_size(12)
+        .text_color(ok ? t.foreground : t.dim).when(ok, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)))
+        .on_click((_e, cx) => { if (!ok) return; this.suggesting = !this.suggesting; cx.notify(); })
+        .child(this.suggestBusy ? "Waiting for agent…" : this.suggesting ? "Cancel" : "Suggest message with agent"))
+      .when(this.suggesting && ok, (e) => e.child(this.agentPicker(t, (a, cx) => this.suggestMessage(a, cx))));
+  }
+
+  // The agent writes the message to a file inside .git (never part of the working tree) and we poll for it.
+  suggestMessage(agent, cx) {
+    const root = this.root, on = this.on, context = this.context, paths = this.selectedPaths();
+    if (!root || !paths.length || this.suggestBusy) return;
+    this.suggesting = false; this.suggestBusy = true;
+    const label = agent.pane_name || agent.title || agent.program.name;
+    const shown = paths.slice(0, 50).join(", ") + (paths.length > 50 ? ` and ${paths.length - 50} more` : "");
+    cx.spawn(async (cx) => {
+      let file = null;
+      try {
+        const dir = await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, on });
+        if (dir.code !== 0) throw new Error(dir.stderr.trim());
+        file = `${dir.stdout.trim()}/herdr-commit-msg`;
+        await exec("rm", ["-f", file], { cwd: root, on });
+        const prompt = `In ${root}, write a commit message for these files: ${shown}. Read the changes with \`git diff HEAD\` (or the file itself if it is untracked). Use Conventional Commits, type(scope): subject, imperative and lowercase, with a body only when the why is not obvious. Save only the message, nothing else, to ${file}. Do not commit.`;
+        await sendToAgent(agent, prompt);
+        let text = null;
+        for (let waited = 0; waited < 120000 && this.current(context); waited += 500) {
+          await cx.sleep(500);
+          text = (await readTextFile(file, { on }).catch(() => null))?.trim() || null;
+          if (text) break;
+        }
+        if (!this.current(context)) return;
+        if (!text) throw new Error(`${label} wrote no message within 2 minutes (it may not be allowed to write in .git)`);
+        this.message = text; this.input.set_value(text);
+        notify({ title: "Commit message ready", body: `${label} filled the message box`, level: "success" });
+      } catch (e) {
+        notify({ title: "Could not get a commit message", body: String(e).replace(/^Error:\s*/, "").split("\n", 1)[0], level: "error" });
+      } finally {
+        if (file) await exec("rm", ["-f", file], { cwd: root, on }).catch(() => null); // Leftover is harmless: the next run clears it.
+        this.suggestBusy = false; cx.notify();
+      }
+    });
+    cx.notify();
   }
 
   historyRows(t) {
@@ -700,6 +760,7 @@ export default class Changes extends View {
       .when(Boolean(this.note) && !history, (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
       .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border).when(history, (e) => e.hidden())
         .child(div().id("commit-message").w_full().min_w(0).px(10).py(6).rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
+        .child(this.suggestBar(t))
         .child(h_flex().gap(8)
           .child(this.commitButton("commit", enabled, "commit", this.busy && !this.pushing ? "Committing…" : "Commit", false, t))
           .child(this.commitButton("commit-push", enabled, "push", this.pushing && this.busy ? "Pushing…" : "Commit and Push", true, t))))
