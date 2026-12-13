@@ -79,7 +79,7 @@ A file browser for the focused pane's folder, on the right of the panes. It is h
 
 ## Git panel
 
-The second view of the same side panel, for the focused pane's repo: changed files as a folder tree (folders fold, and a chain of single folders shows as `a/b`) with status and `+`/`-` counts, the diff of the selected file (drag the line between the list and the diff to resize, double-click it to reset), and a commit box. Commit runs `git add -A` and then `git commit`, so it commits everything. Git history is not in yet.
+The second view of the same side panel, for the focused pane's repo: changed files as a folder tree (folders fold, and a chain of single folders shows as `a/b`) with status and `+`/`-` counts, the diff of the selected file (drag the line between the list and the diff to resize, double-click it to reset), and a commit box. Commit runs `git add -A` and then `git commit`, so it commits everything. The Push button next to Commit runs a plain `git push` (never forced) and shows the number of commits ahead of the upstream. It is disabled when there is nothing to push, and a branch without an upstream fails with git's own message. Git history is not in yet.
 
 ## Claude plan usage panel
 
