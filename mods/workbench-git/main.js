@@ -91,7 +91,7 @@ function diffRows(lines) {
 
 export default class Changes extends View {
   init(_props, cx) {
-    this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false; this.pulling = false;
+    this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false; this.pulling = false; this.pullingKind = null;
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
     this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
@@ -322,18 +322,23 @@ export default class Changes extends View {
 
   pushable() { return this.idle() && this.ahead !== 0; }
 
-  // Fast-forward only, so a pull never creates a merge commit or starts a rebase on its own.
-  pullable() { return this.idle() && this.behind > 0; }
+  // One button: fetch to learn what is behind, then pull once something is. Pull is fast-forward only,
+  // so it never merges or rebases on its own.
+  pullKind() { return this.behind > 0 ? "pull" : "fetch"; }
+
+  syncable() { return Boolean(this.root && !this.busy && !this.loading && !this.pushing && !this.pulling); }
 
   sync(cx, kind) {
-    if (!(kind === "push" ? this.pushable() : this.pullable()) || this.context?.key !== key()) return;
+    if (!(kind === "push" ? this.pushable() : this.syncable()) || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context;
-    this[kind === "push" ? "pushing" : "pulling"] = true; this.note = null;
+    if (kind === "push") this.pushing = true; else { this.pulling = true; this.pullingKind = kind; }
+    this.note = null;
+    const args = { push: ["push"], pull: ["pull", "--ff-only"], fetch: ["fetch"] }[kind];
     cx.spawn(async (cx) => {
       try {
         // Plain `git push` never forces, and a branch without upstream fails with git's own hint.
-        await this.git(root, on, kind === "push" ? ["push"] : ["pull", "--ff-only"], 120000);
-      } catch (e) { if (this.current(context)) this.note = `${kind === "push" ? "Push" : "Pull"} failed: ${String(e).replace(/^Error:\s*/, "")}`; }
+        await this.git(root, on, args, 120000);
+      } catch (e) { if (this.current(context)) this.note = `${kind[0].toUpperCase()}${kind.slice(1)} failed: ${String(e).replace(/^Error:\s*/, "")}`; }
       finally { this.pushing = false; this.pulling = false; this.refresh(cx, true); cx.notify(); }
     });
     cx.notify();
@@ -390,7 +395,8 @@ export default class Changes extends View {
     const iconButton = (id, icon, active, tip, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6)
       .text_color(active ? t.foreground : t.dim).when(active, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)))
       .tooltip(tip).accessibility_label(tip).on_click((_e, cx) => action(cx)).child(svg(icon).size(14));
-    const pullTip = this.pulling ? "Pulling…" : !this.hasCommits ? "No commits yet" : this.behind === null ? "No upstream branch" : this.behind === 0 ? "Nothing to pull" : `Pull ${plural(this.behind)}`;
+    const kind = this.pullKind();
+    const pullTip = this.pulling ? (this.pullingKind === "fetch" ? "Fetching…" : "Pulling…") : kind === "pull" ? `Pull ${plural(this.behind)}` : "Fetch";
     const pushTip = this.pushing ? "Pushing…" : !this.hasCommits ? "No commits yet" : this.ahead === 0 ? "Nothing to push" : this.ahead === null ? "Push (no upstream branch yet)" : `Push ${plural(this.ahead)}`;
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const bare = props()?.bare === true;
@@ -417,7 +423,7 @@ export default class Changes extends View {
         .child((bare ? div().font_medium() : div().font_semibold()).child("Changes"))
         .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
         .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
-        .child(iconButton("pull", "mods/workbench-git/pull.svg", this.pullable(), pullTip, (cx) => this.sync(cx, "pull")))
+        .child(iconButton("pull", `mods/workbench-git/${kind}.svg`, this.syncable(), pullTip, (cx) => this.sync(cx, kind)))
         .child(iconButton("push", "mods/workbench-git/push.svg", this.pushable(), pushTip, (cx) => this.sync(cx, "push"))))
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
       .child(div().min_h(44).relative()
