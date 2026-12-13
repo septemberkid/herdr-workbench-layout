@@ -93,7 +93,7 @@ export default class Changes extends View {
   init(_props, cx) {
     this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false; this.pulling = false; this.pullingKind = null;
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
-    this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
+    this.unchecked = new Set(); this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
     this.input.set_auto_grow(2, 8);
     this.input.on("change", (_e, cx) => {
@@ -149,7 +149,7 @@ export default class Changes extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
+      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.unchecked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.loading = false;
     }
@@ -290,11 +290,18 @@ export default class Changes extends View {
     if (!this.message.trim() || !this.root || this.busy || this.loading || this.pushing || this.pulling || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
     const name = root.split(/[\\/]/).pop();
+    const paths = this.selectedPaths(), partial = paths.length < this.files.length;
+    if (!paths.length) return;
+    if (partial && !this.hasCommits) { this.note = "Check every file for the first commit"; cx.notify(); return; }
     this.busy = true; this.note = null;
     cx.spawn(async (cx) => {
       let committed = false;
       try {
-        for (const args of [["add", "-A"], ["commit", "-m", message]]) await this.git(root, on, args);
+        // Only the checked files: `commit --only` leaves anything else that is staged out of it.
+        const steps = partial
+          ? [["add", "-A", "--", ...paths], ["commit", "-m", message, "--only", "--", ...paths]]
+          : [["add", "-A"], ["commit", "-m", message]];
+        for (const args of steps) await this.git(root, on, args);
         committed = true;
         if (this.current(context)) { this.message = ""; this.input.set_value(""); }
         if (andPush) {
@@ -324,6 +331,25 @@ export default class Changes extends View {
   }
 
   pushable() { return this.idle() && this.ahead !== 0; }
+
+  // Files are in the next commit unless unchecked, so a new file is included by default.
+  selectedPaths() { return this.files.filter((f) => !this.unchecked.has(f.path)).map((f) => f.path); }
+
+  toggleChecked(paths, cx) {
+    const allOn = paths.every((p) => !this.unchecked.has(p));
+    for (const p of paths) { if (allOn) this.unchecked.add(p); else this.unchecked.delete(p); }
+    cx.notify();
+  }
+
+  checkbox(id, paths, t) {
+    const on = paths.filter((p) => !this.unchecked.has(p)).length;
+    const state = on === 0 ? "off" : on === paths.length ? "on" : "mixed";
+    return div().id(id).size(14).flex_none().flex().items_center().justify_center().rounded(4).border_1()
+      .border_color(state === "off" ? t.dim : t.accent).bg(state === "off" ? t.background : t.accent).text_color(t.solid_foreground).cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); this.toggleChecked(paths, cx); })
+      .when(state !== "off", (e) => e.child(svg(`mods/workbench-git/${state === "on" ? "check" : "minus"}.svg`).size(10)));
+  }
 
   // One button: fetch to learn what is behind, then pull once something is. Pull is fast-forward only,
   // so it never merges or rebases on its own.
@@ -368,8 +394,8 @@ export default class Changes extends View {
       }
       node.files.push({ file: f, name });
     }
-    const total = (node) => [...node.dirs.values()].reduce((n, d) => { const x = total(d); return { add: n.add + x.add, del: n.del + x.del }; },
-      node.files.reduce((n, { file }) => ({ add: n.add + file.add, del: n.del + file.del }), { add: 0, del: 0 }));
+    const total = (node) => [...node.dirs.values()].reduce((n, d) => { const x = total(d); return { add: n.add + x.add, del: n.del + x.del, paths: n.paths.concat(x.paths) }; },
+      node.files.reduce((n, { file }) => ({ add: n.add + file.add, del: n.del + file.del, paths: [...n.paths, file.path] }), { add: 0, del: 0, paths: [] }));
     const out = [];
     const walk = (node, depth) => {
       for (const [first, dir] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
@@ -409,7 +435,8 @@ export default class Changes extends View {
     const kind = this.pullKind();
     const pullTip = this.pulling ? (this.pullingKind === "fetch" ? "Fetching…" : "Pulling…") : kind === "pull" ? `Pull ${plural(this.behind)}` : "Fetch";
     const pushTip = this.pushing ? "Pushing…" : !this.hasCommits ? "No commits yet" : this.ahead === 0 ? "Nothing to push" : this.ahead === null ? "Push (no upstream branch yet)" : `Push ${plural(this.ahead)}`;
-    const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
+    const selected = this.selectedPaths();
+    const enabled = Boolean(this.message.trim() && selected.length && this.root && !this.busy && !this.loading);
     const bare = props()?.bare === true;
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
@@ -431,8 +458,9 @@ export default class Changes extends View {
       .child(h_flex().h(bare ? 38 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
+        .when(this.files.length > 0, (e) => e.child(this.checkbox("check-all", this.files.map((f) => f.path), t)))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Changes"))
-        .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
+        .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(selected.length === this.files.length ? `${this.files.length} files` : `${selected.length}/${this.files.length} files`))
         .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
         .child(iconButton("pull", `mods/workbench-git/${kind}.svg`, this.syncable(), pullTip, (cx) => this.sync(cx, kind)))
         .child(iconButton("push", "mods/workbench-git/push.svg", this.pushable(), pushTip, (cx) => this.sync(cx, "push"))))
@@ -449,6 +477,7 @@ export default class Changes extends View {
           return h_flex().id(`change-dir-${row.path}`).h(28).flex_none().pl(pad).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => { if (!this.folded.delete(row.path)) this.folded.add(row.path); cx.notify(); })
             .child(svg(`mods/workbench-git/chevron-${folded ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim))
+            .child(this.checkbox(`check-dir-${row.path}`, row.paths, t))
             .child(svg("mods/workbench-git/folder.svg").size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().min_w(0).truncate().child(row.name))
             .when(row.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${row.add}`)))
@@ -457,6 +486,7 @@ export default class Changes extends View {
         const f = row.file;
         return h_flex().id(`change-${f.path}`).h(28).flex_none().pl(pad).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
           .child(div().w(12).flex_none())
+          .child(this.checkbox(`check-${f.path}`, [f.path], t))
           .child(svg("mods/workbench-git/file.svg").size(14).flex_none().text_color(t.muted))
           .child(div().flex_1().min_w(0).truncate().child(row.name))
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
