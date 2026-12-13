@@ -52,8 +52,8 @@
   <rect x="242" y="27" width="72" height="14" rx="6" fill="#1c1f23"/>
   <rect x="250" y="32" width="26" height="3" rx="1.5" fill="#e8e9eb"/>
   <rect x="268" y="32" width="5" height="3" rx="1.5" fill="#2f8f55"/><rect x="275" y="32" width="5" height="3" rx="1.5" fill="#c8453a"/>
-  <!-- pull and push icon buttons: pull dim (nothing behind), push active -->
-  <path d="M290 31v6m-2-2 2 2 2-2" fill="none" stroke="#6b6f75" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- fetch/pull and push icon buttons: the first shows fetch (not behind), push is active -->
+  <path d="M287.6 33.4a2.6 2.6 0 0 1 4.5-1.1l.5.6m0-1.9v1.9h-1.9M292.4 34.6a2.6 2.6 0 0 1-4.5 1.1l-.5-.6m0 1.9v-1.9h1.9" fill="none" stroke="#a9adb3" stroke-width=".8" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M302 37v-6m-2 2 2-2 2 2" fill="none" stroke="#e8e9eb" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round"/>
   <g fill="#8b8f95">
     <rect x="249" y="48" width="4" height="4" rx="1"/><rect x="256" y="48" width="5" height="4" rx="1"/><rect x="264" y="49" width="26" height="2.5" rx="1.25" fill="#a9adb3"/>
