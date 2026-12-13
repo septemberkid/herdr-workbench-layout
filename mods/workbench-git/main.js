@@ -91,7 +91,7 @@ function diffRows(lines) {
 
 export default class Changes extends View {
   init(_props, cx) {
-    this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false;
+    this.ahead = null; this.behind = null; this.hasCommits = false; this.pushing = false; this.pulling = false;
     this.listH = null; this.listBox = 0; this.panelBox = 0; this.drag = null;
     this.folded = new Set(); this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 2 });
@@ -281,38 +281,60 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  commit(cx) {
-    if (!this.message.trim() || !this.root || this.busy || this.loading || this.context?.key !== key()) return;
+  async git(root, on, args, timeout) {
+    const r = await exec("git", args, { cwd: root, on, ...(timeout ? { timeout } : {}) });
+    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+  }
+
+  commit(cx, andPush = false) {
+    if (!this.message.trim() || !this.root || this.busy || this.loading || this.pushing || this.pulling || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
     this.busy = true; this.note = null;
     cx.spawn(async (cx) => {
+      let committed = false;
       try {
-        for (const args of [["add", "-A"], ["commit", "-m", message]]) {
-          const r = await exec("git", args, { cwd: root, on });
-          if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-        }
+        for (const args of [["add", "-A"], ["commit", "-m", message]]) await this.git(root, on, args);
+        committed = true;
         if (this.current(context)) { this.message = ""; this.input.set_value(""); }
-      } catch (e) { if (this.current(context)) this.note = `Commit failed: ${e}`; }
-      finally { this.busy = false; this.refresh(cx, true); cx.notify(); }
+        if (andPush) {
+          this.pushing = true; cx.notify();
+          await this.git(root, on, ["push"], 120000);
+        }
+      } catch (e) {
+        const reason = String(e).replace(/^Error:\s*/, "");
+        if (this.current(context)) this.note = committed ? `Committed, but push failed: ${reason}` : `Commit failed: ${reason}`;
+      } finally { this.busy = false; this.pushing = false; this.refresh(cx, true); cx.notify(); }
     });
     cx.notify();
   }
 
-  pushable() {
-    return Boolean(this.root && !this.pushing && !this.busy && !this.loading && this.hasCommits && this.ahead !== 0);
+  commitButton(id, enabled, icon, label, andPush, t) {
+    return div().id(id).h(32).px(10).gap(6).flex_1().min_w(0).flex().items_center().justify_center().rounded(8)
+      .bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12)
+      .when(enabled, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88)))
+      .on_click((_e, cx) => this.commit(cx, andPush))
+      .child(svg(`mods/workbench-git/${icon}.svg`).size(14).flex_none()).child(div().truncate().child(label));
   }
 
-  push(cx) {
-    if (!this.pushable() || this.context?.key !== key()) return;
+  idle() {
+    return Boolean(this.root && !this.busy && !this.loading && !this.pushing && !this.pulling && this.hasCommits);
+  }
+
+  pushable() { return this.idle() && this.ahead !== 0; }
+
+  // Fast-forward only, so a pull never creates a merge commit or starts a rebase on its own.
+  pullable() { return this.idle() && this.behind > 0; }
+
+  sync(cx, kind) {
+    if (!(kind === "push" ? this.pushable() : this.pullable()) || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context;
-    this.pushing = true; this.note = null;
+    this[kind === "push" ? "pushing" : "pulling"] = true; this.note = null;
     cx.spawn(async (cx) => {
       try {
-        // Plain `git push`: no force, and a branch without upstream fails with git's own hint.
-        const r = await exec("git", ["push"], { cwd: root, on, timeout: 120000 });
-        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-      } catch (e) { if (this.current(context)) this.note = `Push failed: ${String(e).replace(/^Error:\s*/, "")}`; }
-      finally { this.pushing = false; this.refresh(cx, true); cx.notify(); }
+        // Plain `git push` never forces, and a branch without upstream fails with git's own hint.
+        await this.git(root, on, kind === "push" ? ["push"] : ["pull", "--ff-only"], 120000);
+      } catch (e) { if (this.current(context)) this.note = `${kind === "push" ? "Push" : "Pull"} failed: ${String(e).replace(/^Error:\s*/, "")}`; }
+      finally { this.pushing = false; this.pulling = false; this.refresh(cx, true); cx.notify(); }
     });
     cx.notify();
   }
@@ -364,7 +386,12 @@ export default class Changes extends View {
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const tree = this.treeRows();
-    const canPush = this.pushable();
+    const plural = (n) => `${n} commit${n === 1 ? "" : "s"}`;
+    const iconButton = (id, icon, active, tip, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6)
+      .text_color(active ? t.foreground : t.dim).when(active, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .tooltip(tip).accessibility_label(tip).on_click((_e, cx) => action(cx)).child(svg(icon).size(14));
+    const pullTip = this.pulling ? "Pulling…" : !this.hasCommits ? "No commits yet" : this.behind === null ? "No upstream branch" : this.behind === 0 ? "Nothing to pull" : `Pull ${plural(this.behind)}`;
+    const pushTip = this.pushing ? "Pushing…" : !this.hasCommits ? "No commits yet" : this.ahead === 0 ? "Nothing to push" : this.ahead === null ? "Push (no upstream branch yet)" : `Push ${plural(this.ahead)}`;
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const bare = props()?.bare === true;
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
@@ -389,7 +416,9 @@ export default class Changes extends View {
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Changes"))
         .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
-        .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
+        .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
+        .child(iconButton("pull", "mods/workbench-git/pull.svg", this.pullable(), pullTip, (cx) => this.sync(cx, "pull")))
+        .child(iconButton("push", "mods/workbench-git/push.svg", this.pushable(), pushTip, (cx) => this.sync(cx, "push"))))
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
       .child(div().min_h(44).relative()
         // 40/60 with the diff by default, but a short list does not stretch past its rows.
@@ -435,11 +464,7 @@ export default class Changes extends View {
       .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").w_full().min_w(0).px(10).py(6).rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground)))
         .child(h_flex().gap(8)
-        .child(div().id("commit").h(32).px(12).gap(6).flex_1().flex().items_center().justify_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(svg("mods/workbench-git/commit.svg").size(14).flex_none()).child(this.busy ? "Committing…" : "Commit"))
-        .child(div().id("push").h(32).px(12).gap(6).flex_1().flex().items_center().justify_center().rounded(8).text_size(12)
-          .bg(canPush ? t.solid : t.raised).text_color(canPush ? t.solid_foreground : t.dim)
-          .when(canPush, (e) => e.cursor_pointer().hover((s) => s.opacity(0.88)))
-          .tooltip(!this.hasCommits ? "No commits yet" : this.ahead === 0 ? "Nothing to push" : "git push").on_click((_e, cx) => this.push(cx))
-          .child(svg("mods/workbench-git/push.svg").size(14).flex_none()).child(this.pushing ? "Pushing…" : this.ahead > 0 ? `Push ${this.ahead}` : "Push"))));
+          .child(this.commitButton("commit", enabled, "commit", this.busy && !this.pushing ? "Committing…" : "Commit", false, t))
+          .child(this.commitButton("commit-push", enabled, "push", this.pushing && this.busy ? "Pushing…" : "Commit and Push", true, t))));
   }
 }
