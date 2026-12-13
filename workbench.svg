@@ -51,7 +51,10 @@
   <rect x="242" y="27" width="72" height="140" rx="6" fill="#17191c" stroke="#24272b" stroke-width="1"/>
   <rect x="242" y="27" width="72" height="14" rx="6" fill="#1c1f23"/>
   <rect x="250" y="32" width="26" height="3" rx="1.5" fill="#e8e9eb"/>
-  <rect x="290" y="32" width="6" height="3" rx="1.5" fill="#2f8f55"/><rect x="299" y="32" width="6" height="3" rx="1.5" fill="#c8453a"/>
+  <rect x="268" y="32" width="5" height="3" rx="1.5" fill="#2f8f55"/><rect x="275" y="32" width="5" height="3" rx="1.5" fill="#c8453a"/>
+  <!-- pull and push icon buttons: pull dim (nothing behind), push active -->
+  <path d="M290 31v6m-2-2 2 2 2-2" fill="none" stroke="#6b6f75" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M302 37v-6m-2 2 2-2 2 2" fill="none" stroke="#e8e9eb" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round"/>
   <g fill="#8b8f95">
     <rect x="249" y="48" width="4" height="4" rx="1"/><rect x="256" y="48" width="5" height="4" rx="1"/><rect x="264" y="49" width="26" height="2.5" rx="1.25" fill="#a9adb3"/>
     <rect x="257" y="57" width="5" height="4" rx="1"/><rect x="265" y="58" width="22" height="2.5" rx="1.25"/>
@@ -71,8 +74,8 @@
   <rect x="243" y="130" width="70" height="1" fill="#25282c"/>
   <rect x="248" y="134" width="60" height="14" rx="3" fill="none" stroke="#2c3035" stroke-width="1"/>
   <rect x="252" y="138" width="30" height="2" rx="1" fill="#8b8f95"/><rect x="252" y="143" width="20" height="2" rx="1" fill="#8b8f95"/>
-  <rect x="248" y="152" width="29" height="10" rx="3" fill="#e8e9eb"/><rect x="256" y="156" width="14" height="2.5" rx="1.25" fill="#17191c"/>
-  <rect x="279" y="152" width="29" height="10" rx="3" fill="#25282c"/><rect x="287" y="156" width="14" height="2.5" rx="1.25" fill="#6b6f75"/>
+  <rect x="248" y="152" width="29" height="10" rx="3" fill="#e8e9eb"/><rect x="253" y="154.7" width="4" height="4" rx="2" fill="none" stroke="#17191c" stroke-width=".8"/><rect x="259" y="155.5" width="13" height="2.5" rx="1.25" fill="#17191c"/>
+  <rect x="279" y="152" width="29" height="10" rx="3" fill="#e8e9eb"/><path d="M285 158.5v-4m-1.5 1.5 1.5-1.5 1.5 1.5" fill="none" stroke="#17191c" stroke-width=".8" stroke-linecap="round" stroke-linejoin="round"/><rect x="288" y="155.5" width="17" height="2.5" rx="1.25" fill="#17191c"/>
   <!-- footer: path, panes, machine, branch, git state -->
   <rect x="88" y="172" width="226" height="1" fill="#25282c"/>
   <rect x="92" y="181" width="5" height="4" rx="1" fill="#8b8f95"/><rect x="100" y="181.5" width="64" height="3" rx="1.5" fill="#8b8f95"/>
