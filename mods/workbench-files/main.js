@@ -1,4 +1,4 @@
-// Clone of Herdr's files mod, styled like the sheet-pane header. A lazy file browser for the focused pane's folder, with bounded read-only previews.
+// Based on Herdr's files mod 0.1.21 (Apache-2.0). Modified: workbench styling, search, editor, open menu, folder button. A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input } from "gpui-base";
 import { EntryMenu, openMenu, launch, menuAvailable } from "./menu.js";
@@ -61,7 +61,7 @@ const PER_FOLDER = 500, TOTAL = 5000;
 const EDIT_MAX = 400000;
 const INDEX_MAX = 50000, RESULTS_MAX = 200;
 // Outside a git repo `git ls-files` fails, so fall back to find. Unreadable dirs make find exit 1, hence the `true`.
-const INDEX_SCRIPT = 'git ls-files -z --cached --others --exclude-standard 2>/dev/null || { find . -type f -not -path "./.git/*" -print0 2>/dev/null; true; }';
+const INDEX_SCRIPT = 'git ls-files -z --cached --others --exclude-standard 2>/dev/null || { find . -maxdepth 8 \\( -name .git -o -name node_modules -o -name .cache \\) -prune -o -type f -print0 2>/dev/null; true; }';
 
 async function directory(path, on) {
   const windowsDirectory = async () => {

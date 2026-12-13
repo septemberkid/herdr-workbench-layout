@@ -1,4 +1,4 @@
-// Clone of Herdr's changes mod, styled like workbench-files.
+// Based on Herdr's changes mod 0.1.21 (Apache-2.0). Modified: tree, checkboxes, fetch/pull/push, toasts, workbench styling.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, notify, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
@@ -128,6 +128,9 @@ export default class Changes extends View {
         while (this.context === context && context.watch === watch) {
           watch.pending = watchFolder(root);
           const paths = await watch.pending;
+          // Remember which files changed, so untracked line counts are not re-read on every refresh.
+          if (paths.includes(root) || context.changed.size + paths.length > 5000) { context.changedAll = true; context.changed.clear(); }
+          else for (const path of paths) context.changed.add(path);
           if (paths.length && context.watch === watch && this.current(context)) {
             context.dirtyAt = Date.now() + 1;
             this.refreshIfDue(cx);
@@ -149,7 +152,7 @@ export default class Changes extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
+      this.context = { key: next, on, dirtyAt: 0, changed: new Set(), changedAll: false, counts: new Map() }; this.root = null; this.files = []; this.open = null; this.folded = new Set(); this.picked = new Map(); this.untracked = new Set(); this.ahead = null; this.behind = null; this.hasCommits = false;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.closed = false; this.limited = false;
       this.loading = false;
     }
@@ -214,10 +217,16 @@ export default class Changes extends View {
           files.push({ path, status: s, fresh, ...stat });
         }
         // git numstat skips untracked files, so count their lines here. Capped to keep a refresh fast.
+        // Without a folder watch there is no way to know what changed, so everything is read again.
+        const rereadAll = context.changedAll || !context.watch, changed = context.changed, counts = new Map();
+        context.changed = new Set(); context.changedAll = false;
         await Promise.all(files.filter((f) => f.fresh).slice(0, 200).map(async (f) => {
-          const text = await readTextFile(`${root}/${f.path}`, { on }).catch(() => null);
-          if (text !== null && !text.includes("\0")) f.add = countLines(text);
+          const abs = `${root}/${f.path}`, known = context.counts.get(f.path);
+          if (known !== undefined && !rereadAll && !changed.has(abs)) { f.add = known; counts.set(f.path, known); return; }
+          const text = await readTextFile(abs, { on }).catch(() => null);
+          if (text !== null && !text.includes("\0")) { f.add = countLines(text); counts.set(f.path, f.add); }
         }));
+        context.counts = counts;
         if (!this.current(context)) return;
         // No upstream (or no commits yet) makes this fail: ahead stays null then.
         const sync = await git(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]);

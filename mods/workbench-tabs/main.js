@@ -1,3 +1,4 @@
+// Based on Herdr's sheet-tabs 0.1.21 (Apache-2.0). Modified for the workbench layout, including the Files and Git panel buttons.
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";

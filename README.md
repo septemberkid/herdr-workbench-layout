@@ -23,13 +23,16 @@ mods/workbench-usage/       Claude plan usage panel
 mods/workbench-footer/      footer
 mods/workbench-files/       file browser panel
 mods/workbench-git/         git changes panel
+scripts/                    check-partial-commit.sh, a throwaway-repo check for the partial commit steps
 ```
 
 The five `workbench-side`, `workbench-tabs`, `workbench-usage`, `workbench-files` and `workbench-git` mods are clones of Herdr's `sheet-side`, `sheet-tabs`, `claude-plan-usage`, `files` and `changes`. Herdr does not update clones, so they stay as they are here.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). It covers `workbench.json`, `workbench.svg`, `mods/workbench-footer` and my changes to the clones. The clones themselves come from Herdr's mods and keep whatever license those carry, which I have not checked.
+MIT, see [LICENSE](LICENSE). It covers `workbench.json`, `workbench.svg`, `mods/workbench-footer`, `mods/workbench-files/menu.js`, `scripts/` and my changes to the clones.
+
+The clones come from Herdr's own mods. The `LICENSE` file shipped with herdr-app 0.1.21 is Apache-2.0, and the modified clone files say so in a header comment. I could not confirm that this license covers the bundled mods, so check it before you redistribute them, and keep Herdr's license text with them if it does.
 
 ## Install
 
@@ -70,7 +73,7 @@ Settings > Look, in the Workbench card:
 A file browser for the focused pane's folder, on the right of the panes. It is hidden at start. Two buttons at the right end of the tab bar, next to the window buttons, show the Files or the Git view in it. Clicking the active button hides the panel. There is no setting for it.
 
 - **Git marks:** files show `?` (untracked), `A` (staged as new), `M`, `D` or `U`. The Git panel uses the same letters. A folder shows a `●` in the color of the most urgent mark inside it, so changes show while the folder is folded.
-- **Search:** matches file names across the whole folder (all words must match, case-insensitive). Clicking a result opens the preview. Search needs `sh` and uses `git ls-files` when it can, so it does not work on Windows without WSL.
+- **Search:** matches file names across the whole folder (all words must match, case-insensitive). Clicking a result opens the preview. Search needs `sh` and uses `git ls-files` when it can, so it does not work on Windows without WSL. Outside a git repo it looks eight folders deep and skips `node_modules` and `.cache`.
 - **Right-click menu:** a folder gets Open folder (for the root folder, click the folder icon in the header, or right-click the header or the empty space below the tree), a file gets Open plus the apps registered for its type. Remote spaces get no menu, because the app would open on this computer. How it works per system:
   - Linux: `xdg-open`, and `gio` and `gtk-launch` for the app list.
   - macOS: `open`. No app list, since macOS has no command for it.
